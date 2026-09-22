@@ -69,21 +69,21 @@ export HYPER_PYTHON_LIBS="$(python3-config --ldflags --embed)"
 # Toolchain passes these into clang/gcc when HYPER_HAS_PYTHON=1 (see codegen link step).
 ```
 
-Windows and macOS need the matching include/lib paths from the official CPython install. Document the env vars in `doc/building.md` when the first host-enabled CI job lands.
+Windows and macOS need the matching include/lib paths from the official CPython install. Env vars are documented in [Building](../building.md). Ubuntu CI runs a host-enabled smoke job.
 
 ## Compiler wiring (mirror `json`)
 
 1. `src/module.rs` — `builtin_module_members("py")`.
 2. `compiler/lowering.rs` — `lower_py_call` for `py.*`.
-3. `compiler/runtime/hyper_rt_py.c` — C entry points (`hyper_rt_py_*`).
-4. `compiler/codegen.rs` + `compiler/llvm_emit.rs` — declare + link the `.c` file with the other runtimes.
+3. `compiler/runtime/hyper_rt_py.c` — C entry points (`hyper_rt_py_*`), stub or `HYPER_HAS_PYTHON`.
+4. `compiler/codegen.rs` + `compiler/llvm_emit.rs` — declare + link the `.c` file; pass `-DHYPER_HAS_PYTHON=1` and `HYPER_PYTHON_*` flags when enabled.
 5. Optional Rust twin under `compiler/runtime/` only if unit tests need it; AOT truth is the C file.
 
 ## Milestones
 
-1. **Stub + docs (this landing):** module exists, IR lowers, stub runtime, CI smoke that `available()` is false and `load` fails cleanly.
-2. **Host link:** `HYPER_HAS_PYTHON` build on one CI OS; `load("math")` + `get` + `str` parity.
-3. **Calls:** `py.call` with Hyper list args; box/unbox int/float/str.
+1. **Stub + docs:** module exists, IR lowers, stub runtime, CI smoke that `available()` is false and `load` fails cleanly.
+2. **Host link:** `HYPER_HAS_PYTHON` on Ubuntu CI; `load("math")` + `get` + `str` + scalar `call`.
+3. **Richer calls:** nested Hyper lists/dicts as host args; more unbox kinds.
 4. **Hardening:** exceptions, refcount audits, `@parallel` + GIL rules (host calls stay serial).
 
 ## Contributor checklist
