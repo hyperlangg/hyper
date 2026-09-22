@@ -31,6 +31,19 @@ Hyper targets **Linux, macOS, and Windows** equally. WSL is **not** required on 
 
 Override the linker/compiler with `CC` where applicable. Select the AOT backend with `HYPER_CODEGEN=llvm|cranelift` or `--backend llvm|cranelift` (default **llvm**). See [Dual backends](toolchain/dual-backend.md).
 
+### Optional CPython host (`import py`)
+
+Default builds link a **stub**: `py.available()` is false and other `py.*` calls raise. To embed the installed CPython:
+
+```bash
+export HYPER_HAS_PYTHON=1
+export HYPER_PYTHON_CFLAGS="$(python3-config --includes)"
+export HYPER_PYTHON_LIBS="$(python3-config --ldflags --embed)"
+cargo run -- run your_file.hyp
+```
+
+If the `HYPER_PYTHON_*` vars are unset on Unix, Hyper tries `python3-config` automatically. Windows needs matching include/lib flags from your CPython install. Design: [CPython host bridge](compiler/python-host.md).
+
 On Windows, install any one of: [LLVM](https://releases.llvm.org/) (clang), [MinGW-w64](https://www.mingw-w64.org/), or [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the C++ workload. Then `hyper run`, `hyper compile`, and `hyper compile file.hyp --emit-exe app` work natively (Hyper adds `.exe` when needed).
 
 ## Clone and build
