@@ -1,0 +1,11 @@
+import py
+
+print(py.available())
+
+let math = py.load("math")
+let pi = py.get(math, "pi")
+print(pi)
+print(py.str(pi))
+
+let fabs = py.get(math, "fabs")
+print(py.call(fabs, [-3.5]))
