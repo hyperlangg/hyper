@@ -214,6 +214,9 @@ static void destroy_list(RtList *list);
 static void destroy_dict(RtDict *dict);
 static void destroy_struct(RtStruct *st);
 
+extern void hyper_rt_py_incref(int64_t payload);
+extern void hyper_rt_py_decref(int64_t payload);
+
 void hyper_rt_retain(int64_t payload, int64_t kind) {
     if (!payload) {
         return;
@@ -222,6 +225,8 @@ void hyper_rt_retain(int64_t payload, int64_t kind) {
         ((RtList *)(intptr_t)payload)->refs++;
     } else if (kind == KIND_DICT) {
         ((RtDict *)(intptr_t)payload)->refs++;
+    } else if (kind == KIND_PY) {
+        hyper_rt_py_incref(payload);
     }
 }
 
@@ -253,19 +258,23 @@ void hyper_rt_release(int64_t payload, int64_t kind) {
     }
     if (kind == KIND_STRUCT) {
         destroy_struct((RtStruct *)(intptr_t)payload);
+        return;
+    }
+    if (kind == KIND_PY) {
+        hyper_rt_py_decref(payload);
     }
 }
 
-/* Extra owner for a name binding. List/dict only — string slots are not
+/* Extra owner for a name binding. List/dict/host values — string slots are not
  * refcounted, so releasing them here would free an alias. */
 void hyper_rt_share_bind(int64_t new_p, int64_t new_k, int64_t old_p, int64_t old_k) {
     if (new_p == old_p && new_k == old_k) {
         return;
     }
-    if (new_k == KIND_LIST || new_k == KIND_DICT) {
+    if (new_k == KIND_LIST || new_k == KIND_DICT || new_k == KIND_PY) {
         hyper_rt_retain(new_p, new_k);
     }
-    if (old_k == KIND_LIST || old_k == KIND_DICT) {
+    if (old_k == KIND_LIST || old_k == KIND_DICT || old_k == KIND_PY) {
         hyper_rt_release(old_p, old_k);
     }
 }
