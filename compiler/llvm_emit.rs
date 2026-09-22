@@ -4,9 +4,10 @@
 //! user functions return `{i64, i64}`; `__main__` returns `i64`.
 
 use super::codegen::{
-    concat_consume_plan, names_needing_kind_vars, needs_runtime_eq, normalize_exe_path,
-    runtime_builtins_c_path, runtime_c_path, runtime_file_c_path, runtime_io_c_path,
-    runtime_json_c_path, runtime_mmap_c_path, runtime_py_c_path, runtime_str_c_path, ValueKind,
+    apply_python_host_flags, concat_consume_plan, names_needing_kind_vars, needs_runtime_eq,
+    normalize_exe_path, resolve_python_host_flags, runtime_builtins_c_path, runtime_c_path,
+    runtime_file_c_path, runtime_io_c_path, runtime_json_c_path, runtime_mmap_c_path,
+    runtime_py_c_path, runtime_str_c_path, ValueKind,
 };
 use super::ir::{BlockId, IrInstr, IrModule, IrOp, ValueId};
 use std::collections::{HashMap, HashSet};
@@ -643,10 +644,10 @@ impl FuncEmitter {
                     let old_k = self.named_kind(name);
                     if matches!(
                         vk,
-                        ValueKind::List | ValueKind::Dict | ValueKind::Dynamic
+                        ValueKind::List | ValueKind::Dict | ValueKind::Dynamic | ValueKind::Py
                     ) || matches!(
                         old_k,
-                        ValueKind::List | ValueKind::Dict | ValueKind::Dynamic
+                        ValueKind::List | ValueKind::Dict | ValueKind::Dynamic | ValueKind::Py
                     ) {
                         let old = self.load_named(name);
                         let new_kind = self.kind_operand(vk, *value);
@@ -1459,6 +1460,8 @@ pub fn emit_exe_llvm(module: &IrModule, out_path: &str) -> Result<(), String> {
         .unwrap_or("")
         .eq_ignore_ascii_case("clang-cl");
 
+    let py_flags = resolve_python_host_flags()?;
+
     let status = if is_clang_cl {
         let fo_dir = tmp_dir.join(format!("hyper_ll_link_{}", std::process::id()));
         std::fs::create_dir_all(&fo_dir)
@@ -1467,8 +1470,8 @@ pub fn emit_exe_llvm(module: &IrModule, out_path: &str) -> Result<(), String> {
         if !fo.ends_with('\\') && !fo.ends_with('/') {
             fo.push('\\');
         }
-        let status = Command::new(&clang)
-            .arg("/nologo")
+        let mut cmd = Command::new(&clang);
+        cmd.arg("/nologo")
             .arg("/O2")
             .arg("/D_CRT_SECURE_NO_WARNINGS")
             .arg(format!("/Fo{fo}"))
@@ -1481,7 +1484,9 @@ pub fn emit_exe_llvm(module: &IrModule, out_path: &str) -> Result<(), String> {
             .arg(rt_mmap.as_os_str())
             .arg(rt_io.as_os_str())
             .arg(rt_str.as_os_str())
-            .arg(rt_builtins.as_os_str())
+            .arg(rt_builtins.as_os_str());
+        apply_python_host_flags(&mut cmd, &py_flags, true);
+        let status = cmd
             .status()
             .map_err(|e| format!("failed to invoke {clang}: {e}"))?;
         let _ = std::fs::remove_dir_all(&fo_dir);
@@ -1504,6 +1509,7 @@ pub fn emit_exe_llvm(module: &IrModule, out_path: &str) -> Result<(), String> {
             cmd.arg("-lm");
             cmd.arg("-pthread");
         }
+        apply_python_host_flags(&mut cmd, &py_flags, false);
         cmd.status()
             .map_err(|e| format!("failed to invoke {clang}: {e}"))?
     };
