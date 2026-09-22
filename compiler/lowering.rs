@@ -364,6 +364,79 @@ impl Lowerer {
         dest
     }
 
+    fn lower_py_call(&mut self, method: &str, args: &[Expr]) -> ValueId {
+        let line = self.line_arg();
+        let dest = self.fresh_value();
+        match method {
+            "available" => {
+                if !args.is_empty() {
+                    self.error("py.available expects 0 arguments");
+                    return self.error_value();
+                }
+                self.emit(IrInstr::Call {
+                    dest,
+                    func: "hyper_rt_py_available".to_string(),
+                    args: vec![],
+                });
+            }
+            "load" => {
+                if args.len() != 1 {
+                    self.error("py.load expects 1 argument");
+                    return self.error_value();
+                }
+                let name = self.lower_expr(&args[0]);
+                self.emit(IrInstr::Call {
+                    dest,
+                    func: "hyper_rt_py_load".to_string(),
+                    args: vec![name, line],
+                });
+            }
+            "get" => {
+                if args.len() != 2 {
+                    self.error("py.get expects 2 arguments");
+                    return self.error_value();
+                }
+                let obj = self.lower_expr(&args[0]);
+                let name = self.lower_expr(&args[1]);
+                self.emit(IrInstr::Call {
+                    dest,
+                    func: "hyper_rt_py_get".to_string(),
+                    args: vec![obj, name, line],
+                });
+            }
+            "call" => {
+                if args.len() != 2 {
+                    self.error("py.call expects 2 arguments");
+                    return self.error_value();
+                }
+                let fn_v = self.lower_expr(&args[0]);
+                let args_v = self.lower_expr(&args[1]);
+                self.emit(IrInstr::Call {
+                    dest,
+                    func: "hyper_rt_py_call".to_string(),
+                    args: vec![fn_v, args_v, line],
+                });
+            }
+            "str" => {
+                if args.len() != 1 {
+                    self.error("py.str expects 1 argument");
+                    return self.error_value();
+                }
+                let obj = self.lower_expr(&args[0]);
+                self.emit(IrInstr::Call {
+                    dest,
+                    func: "hyper_rt_py_str".to_string(),
+                    args: vec![obj, line],
+                });
+            }
+            other => {
+                self.error(format!("py has no method '{other}'"));
+                return self.error_value();
+            }
+        }
+        dest
+    }
+
     fn lower_file_method(&mut self, object: &str, method: &str, args: &[Expr]) -> ValueId {
         let handle = self.fresh_value();
         self.emit(IrInstr::Load {
@@ -1249,6 +1322,15 @@ impl Lowerer {
                 return;
             }
         }
+        if module == "py" {
+            if module::builtin_module_members(module)
+                .is_some_and(|members| members.contains(&item.name.as_str()))
+            {
+                self.call_aliases
+                    .insert(bind, format!("hyper_rt_py_{}", item.name));
+                return;
+            }
+        }
         let mangled = module::mangle_module_fn(module, &item.name);
         if let Some(layout) = self.structs.get(&mangled).cloned() {
             self.structs.insert(bind, layout);
@@ -1867,6 +1949,9 @@ impl Lowerer {
                     if let Some(mod_name) = self.module_aliases.get(object).cloned() {
                         if mod_name == "json" {
                             return self.lower_json_call(method, args);
+                        }
+                        if mod_name == "py" {
+                            return self.lower_py_call(method, args);
                         }
                         let struct_key = module::mangle_module_fn(&mod_name, method);
                         if self.structs.contains_key(&struct_key) {
@@ -3205,5 +3290,28 @@ mod tests {
         assert!(module.main.iter().any(|i| {
             matches!(i, IrInstr::Call { func, .. } if func == "hyper_rt_json_dumps")
         }));
+    }
+
+    #[test]
+    fn py_import_lowers_for_compile() {
+        let module = lower_source(
+            "import py\n\
+             print(py.available())\n\
+             let m = py.load(\"math\")\n",
+        )
+        .expect("py import should lower");
+        let calls: Vec<&str> = module
+            .main
+            .iter()
+            .filter_map(|i| {
+                if let IrInstr::Call { func, .. } = i {
+                    Some(func.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert!(calls.contains(&"hyper_rt_py_available"));
+        assert!(calls.contains(&"hyper_rt_py_load"));
     }
 }
