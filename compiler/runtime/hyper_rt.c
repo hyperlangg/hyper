@@ -28,7 +28,8 @@ enum {
     KIND_STRUCT = 7,
     KIND_FILE = 8,
     KIND_MMAP = 9,
-    KIND_U64 = 10
+    KIND_U64 = 10,
+    KIND_PY = 11
 };
 
 typedef struct {
@@ -585,6 +586,9 @@ static void format_value(const RtValue *v) {
         break;
     case KIND_MMAP:
         fputs("<mmap file>", stdout);
+        break;
+    case KIND_PY:
+        fputs("<py>", stdout);
         break;
     default:
         fputs("<?>", stdout);
