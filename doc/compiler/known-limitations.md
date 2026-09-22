@@ -35,6 +35,7 @@ A function body does not inherit the loop around its declaration, so a `break` i
 - Production GPU / SIMD codegen for `@vectorize`
 - Full reclaim of every temporary string on the compile path (containers free overwritten elements when nothing else still holds them; file/mmap handles free on close)
 - `try` / `except` — Hyper uses explicit `raise` / `raises` / `handle` instead (see [Errors](../errors/overview.md))
+- **CPython host enabled builds** — `import py` lowers and links a stub by default (`available()` is false). Real `HYPER_HAS_PYTHON` host linking is not in the default CI matrix yet; see [CPython host bridge](python-host.md)
 
 ## String methods
 
