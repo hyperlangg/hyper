@@ -104,7 +104,7 @@ jobs:
 
       - name: File I/O smoke
         run: |
-          cargo run --quiet -- compile ci/io/io_compile.hyp
+          cargo run --quiet -- compile ci/runtime/io_compile.hyp
           rm -f ci_compile_io.txt
 
       - name: Compiler AOT smoke
@@ -112,20 +112,38 @@ jobs:
 
       - name: Compiler JSON smoke
         run: |
-          cargo run --quiet -- compile ci/io/json_compile.hyp
+          cargo run --quiet -- compile ci/runtime/json_compile.hyp
           rm -f ci_json_compile.json
 
       - name: Compiler mmap smoke
         run: |
-          cargo run --quiet -- compile ci/io/mmap_compile.hyp
+          cargo run --quiet -- compile ci/runtime/mmap_compile.hyp
           rm -f ci_compile_mmap.txt
 
       - name: Compiler input smoke
         run: |
-          printf 'hello\nworld\n' | cargo run --quiet -- compile ci/io/input_compile.hyp
+          printf 'hello\nworld\n' | cargo run --quiet -- compile ci/runtime/input_compile.hyp
 
       - name: Compiler clock smoke
-        run: cargo run --quiet -- compile ci/io/clock_compile.hyp
+        run: cargo run --quiet -- compile ci/runtime/clock_compile.hyp
+
+      - name: Compiler py stub smoke
+        run: |
+          printf 'false\n' > "$HYPER_TMP/py_available_expected.txt"
+          cargo run --quiet -- run ci/runtime/py_available.hyp > "$HYPER_TMP/py_available_run.txt"
+          cargo run --quiet -- compile ci/runtime/py_available.hyp > "$HYPER_TMP/py_available_compile.txt"
+          "$HYPER_TMP/diff_lf.sh" "$HYPER_TMP/py_available_expected.txt" "$HYPER_TMP/py_available_run.txt"
+          "$HYPER_TMP/diff_lf.sh" "$HYPER_TMP/py_available_expected.txt" "$HYPER_TMP/py_available_compile.txt"
+          set +e
+          cargo run --quiet -- run ci/runtime/py_load_stub.hyp > "$HYPER_TMP/py_load_run.txt" 2>&1
+          run_code=$?
+          cargo run --quiet -- compile ci/runtime/py_load_stub.hyp > "$HYPER_TMP/py_load_compile.txt" 2>&1
+          compile_code=$?
+          set -e
+          test "$run_code" -eq 70
+          test "$compile_code" -eq 70
+          grep -q "CPython host is not enabled" "$HYPER_TMP/py_load_run.txt"
+          grep -q "CPython host is not enabled" "$HYPER_TMP/py_load_compile.txt"
 
       - name: Compiler collection methods smoke
         run: cargo run --quiet -- compile ci/collections/collections_compile.hyp
@@ -161,7 +179,7 @@ jobs:
           "$HYPER_TMP/diff_lf.sh" "$HYPER_TMP/ascii_ws_run.txt" "$HYPER_TMP/ascii_ws_compile.txt"
 
       - name: Typecheck smoke
-        run: cargo run --quiet -- typecheck ci/smoke.hyp
+        run: cargo run --quiet -- typecheck ci/smoke/smoke.hyp
 
       - name: Break and continue smoke
         run: cargo run --quiet -- compile ci/control/break_continue.hyp
