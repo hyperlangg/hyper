@@ -98,6 +98,7 @@
 - [Overview](compiler/overview.md)
 - [Supported features](compiler/supported-features.md)
 - [Known limitations](compiler/known-limitations.md)
+- [CPython host bridge](compiler/python-host.md)
 - [String concat ownership (change brief)](compiler/str-concat-ownership.md)
 - [Concat leak showcase (before / after RSS)](compiler/str-concat-stress-showcase.md)
 
@@ -105,6 +106,7 @@
 
 - [File handling](standard-library/file-handling.md)
 - [JSON module](standard-library/json-module.md)
+- [`py` module](standard-library/py-module.md)
 
 # Errors
 
