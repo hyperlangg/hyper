@@ -48,6 +48,9 @@ pub(crate) enum ValueKind {
     Struct,
     File,
     Mmap,
+    /// Host object from the CPython bridge (`import py`).
+    #[allow(dead_code)] // set when host-enabled `py.load` returns without dynamic out-kind
+    Py,
     /// Element kind known only at runtime (e.g. after index_get).
     Dynamic,
 }
@@ -66,6 +69,7 @@ impl ValueKind {
             ValueKind::File => 8,
             ValueKind::Mmap => 9,
             ValueKind::U64 => 10,
+            ValueKind::Py => 11,
             ValueKind::Dynamic => 0,
         }
     }
@@ -215,6 +219,11 @@ struct RuntimeIds {
     json_dumps: FuncId,
     json_load: FuncId,
     json_dump: FuncId,
+    py_available: FuncId,
+    py_load: FuncId,
+    py_get: FuncId,
+    py_call: FuncId,
+    py_str: FuncId,
     handle_enter: FuncId,
     handle_leave: FuncId,
     raise_fn: FuncId,
@@ -599,6 +608,11 @@ fn declare_runtime<M: Module>(module: &mut M) -> Result<RuntimeIds, String> {
     let json_dumps = declare_file("hyper_rt_json_dumps", 6, 1)?;
     let json_load = declare_file("hyper_rt_json_load", 5, 1)?;
     let json_dump = declare_file("hyper_rt_json_dump", 8, 1)?;
+    let py_available = declare_file("hyper_rt_py_available", 0, 1)?;
+    let py_load = declare_file("hyper_rt_py_load", 5, 1)?;
+    let py_get = declare_file("hyper_rt_py_get", 7, 1)?;
+    let py_call = declare_file("hyper_rt_py_call", 7, 1)?;
+    let py_str = declare_file("hyper_rt_py_str", 4, 1)?;
     let handle_enter = declare_file("hyper_rt_handle_enter", 0, 1)?;
     let handle_leave = declare_file("hyper_rt_handle_leave", 0, 1)?;
     let raise_fn = declare_file("hyper_rt_raise", 4, 1)?;
@@ -741,6 +755,11 @@ fn declare_runtime<M: Module>(module: &mut M) -> Result<RuntimeIds, String> {
         json_dumps,
         json_load,
         json_dump,
+        py_available,
+        py_load,
+        py_get,
+        py_call,
+        py_str,
         handle_enter,
         handle_leave,
         raise_fn,
@@ -1032,6 +1051,15 @@ pub(crate) fn runtime_json_c_path() -> Result<PathBuf, String> {
     Ok(path)
 }
 
+pub(crate) fn runtime_py_c_path() -> Result<PathBuf, String> {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let path = manifest.join("compiler").join("runtime").join("hyper_rt_py.c");
+    if !path.exists() {
+        return Err(format!("runtime source not found: {}", path.display()));
+    }
+    Ok(path)
+}
+
 pub(crate) fn runtime_mmap_c_path() -> Result<PathBuf, String> {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let path = manifest.join("compiler").join("runtime").join("hyper_rt_mmap.c");
@@ -1177,6 +1205,7 @@ fn emit_exe_cranelift(module: &IrModule, out_path: &str) -> Result<(), String> {
     let rt = runtime_c_path()?;
     let rt_file = runtime_file_c_path()?;
     let rt_json = runtime_json_c_path()?;
+    let rt_py = runtime_py_c_path()?;
     let rt_mmap = runtime_mmap_c_path()?;
     let rt_io = runtime_io_c_path()?;
     let rt_str = runtime_str_c_path()?;
@@ -1202,6 +1231,7 @@ fn emit_exe_cranelift(module: &IrModule, out_path: &str) -> Result<(), String> {
             .arg(rt.as_os_str())
             .arg(rt_file.as_os_str())
             .arg(rt_json.as_os_str())
+            .arg(rt_py.as_os_str())
             .arg(rt_mmap.as_os_str())
             .arg(rt_io.as_os_str())
             .arg(rt_str.as_os_str())
@@ -1220,6 +1250,7 @@ fn emit_exe_cranelift(module: &IrModule, out_path: &str) -> Result<(), String> {
             .arg(rt.as_os_str())
             .arg(rt_file.as_os_str())
             .arg(rt_json.as_os_str())
+            .arg(rt_py.as_os_str())
             .arg(rt_mmap.as_os_str())
             .arg(rt_io.as_os_str())
             .arg(rt_str.as_os_str())
@@ -1400,6 +1431,17 @@ fn json_runtime_call(func: &str, runtime: &RuntimeIds) -> Option<(FuncId, ValueK
         )),
         "hyper_rt_json_dumps" => Some((runtime.json_dumps, ValueKind::Str, false)),
         "hyper_rt_json_dump" => Some((runtime.json_dump, ValueKind::I64, false)),
+        _ => None,
+    }
+}
+
+fn py_runtime_call(func: &str, runtime: &RuntimeIds) -> Option<(FuncId, ValueKind, bool)> {
+    match func {
+        "hyper_rt_py_available" => Some((runtime.py_available, ValueKind::Bool, false)),
+        "hyper_rt_py_load" => Some((runtime.py_load, ValueKind::Dynamic, true)),
+        "hyper_rt_py_get" => Some((runtime.py_get, ValueKind::Dynamic, true)),
+        "hyper_rt_py_call" => Some((runtime.py_call, ValueKind::Dynamic, true)),
+        "hyper_rt_py_str" => Some((runtime.py_str, ValueKind::Str, false)),
         _ => None,
     }
 }
@@ -2305,6 +2347,36 @@ fn define_function<M: Module>(
                             value_kinds.insert(*dest, out_kind);
                         }
                     } else if let Some((rt_id, out_kind, uses_out_kind)) =
+                        py_runtime_call(func, runtime)
+                    {
+                        if uses_out_kind {
+                            let slot = builder.create_sized_stack_slot(StackSlotData::new(
+                                StackSlotKind::ExplicitSlot,
+                                8,
+                                0,
+                            ));
+                            let kind_ptr = builder.ins().stack_addr(types::I64, slot, 0);
+                            arg_vals.push(kind_ptr);
+                            let fref =
+                                module.declare_func_in_func(rt_id, &mut builder.func);
+                            let call = builder.ins().call(fref, &arg_vals);
+                            let payload = builder.inst_results(call)[0];
+                            builder.def_var(value_vars[dest], payload);
+                            let kind_val =
+                                builder.ins().load(types::I64, MemFlags::new(), kind_ptr, 0);
+                            let kv = declare_var(&mut builder, &mut next_var);
+                            builder.def_var(kv, kind_val);
+                            kind_vars.insert(*dest, kv);
+                            value_kinds.insert(*dest, ValueKind::Dynamic);
+                        } else {
+                            let fref =
+                                module.declare_func_in_func(rt_id, &mut builder.func);
+                            let call = builder.ins().call(fref, &arg_vals);
+                            let payload = builder.inst_results(call)[0];
+                            builder.def_var(value_vars[dest], payload);
+                            value_kinds.insert(*dest, out_kind);
+                        }
+                    } else if let Some((rt_id, out_kind, uses_out_kind)) =
                         file_runtime_call(func, runtime)
                     {
                         if uses_out_kind {
@@ -2790,6 +2862,14 @@ fn define_function<M: Module>(
                             }
                             ValueKind::Mmap => {
                                 let k = builder.ins().iconst(types::I64, ValueKind::Mmap.as_i64());
+                                let fref = module.declare_func_in_func(
+                                    runtime.print_value,
+                                    &mut builder.func,
+                                );
+                                builder.ins().call(fref, &[v, k]);
+                            }
+                            ValueKind::Py => {
+                                let k = builder.ins().iconst(types::I64, ValueKind::Py.as_i64());
                                 let fref = module.declare_func_in_func(
                                     runtime.print_value,
                                     &mut builder.func,

@@ -6,7 +6,7 @@
 use super::codegen::{
     concat_consume_plan, names_needing_kind_vars, needs_runtime_eq, normalize_exe_path,
     runtime_builtins_c_path, runtime_c_path, runtime_file_c_path, runtime_io_c_path,
-    runtime_json_c_path, runtime_mmap_c_path, runtime_str_c_path, ValueKind,
+    runtime_json_c_path, runtime_mmap_c_path, runtime_py_c_path, runtime_str_c_path, ValueKind,
 };
 use super::ir::{BlockId, IrInstr, IrModule, IrOp, ValueId};
 use std::collections::{HashMap, HashSet};
@@ -117,6 +117,11 @@ fn classify_runtime(func: &str) -> Option<(ValueKind, bool)> {
         "hyper_rt_json_loads" | "hyper_rt_json_load" => Some((ValueKind::Dynamic, true)),
         "hyper_rt_json_dumps" => Some((ValueKind::Str, false)),
         "hyper_rt_json_dump" => Some((ValueKind::I64, false)),
+        "hyper_rt_py_available" => Some((ValueKind::Bool, false)),
+        "hyper_rt_py_load" | "hyper_rt_py_get" | "hyper_rt_py_call" => {
+            Some((ValueKind::Dynamic, true))
+        }
+        "hyper_rt_py_str" => Some((ValueKind::Str, false)),
         "hyper_rt_handle_enter" => Some((ValueKind::I64, false)),
         "hyper_rt_handle_leave" => Some((ValueKind::Bool, false)),
         "hyper_rt_raise" => Some((ValueKind::I64, false)),
@@ -245,6 +250,11 @@ declare i64 @hyper_rt_json_loads(i64, i64, i64, i64, i64)
 declare i64 @hyper_rt_json_dumps(i64, i64, i64, i64, i64, i64)
 declare i64 @hyper_rt_json_load(i64, i64, i64, i64, i64)
 declare i64 @hyper_rt_json_dump(i64, i64, i64, i64, i64, i64, i64, i64)
+declare i64 @hyper_rt_py_available()
+declare i64 @hyper_rt_py_load(i64, i64, i64, i64, i64)
+declare i64 @hyper_rt_py_get(i64, i64, i64, i64, i64, i64, i64)
+declare i64 @hyper_rt_py_call(i64, i64, i64, i64, i64, i64, i64)
+declare i64 @hyper_rt_py_str(i64, i64, i64, i64)
 declare i64 @hyper_rt_handle_enter()
 declare i64 @hyper_rt_handle_leave()
 declare i64 @hyper_rt_raise(i64, i64, i64, i64)
@@ -1437,6 +1447,7 @@ pub fn emit_exe_llvm(module: &IrModule, out_path: &str) -> Result<(), String> {
     let rt = runtime_c_path()?;
     let rt_file = runtime_file_c_path()?;
     let rt_json = runtime_json_c_path()?;
+    let rt_py = runtime_py_c_path()?;
     let rt_mmap = runtime_mmap_c_path()?;
     let rt_io = runtime_io_c_path()?;
     let rt_str = runtime_str_c_path()?;
@@ -1466,6 +1477,7 @@ pub fn emit_exe_llvm(module: &IrModule, out_path: &str) -> Result<(), String> {
             .arg(rt.as_os_str())
             .arg(rt_file.as_os_str())
             .arg(rt_json.as_os_str())
+            .arg(rt_py.as_os_str())
             .arg(rt_mmap.as_os_str())
             .arg(rt_io.as_os_str())
             .arg(rt_str.as_os_str())
@@ -1481,6 +1493,7 @@ pub fn emit_exe_llvm(module: &IrModule, out_path: &str) -> Result<(), String> {
             .arg(rt.as_os_str())
             .arg(rt_file.as_os_str())
             .arg(rt_json.as_os_str())
+            .arg(rt_py.as_os_str())
             .arg(rt_mmap.as_os_str())
             .arg(rt_io.as_os_str())
             .arg(rt_str.as_os_str())
