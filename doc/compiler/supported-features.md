@@ -30,7 +30,7 @@ This list reflects what **`hyper compile`** / **`hyper run`** can lower today (A
 | Builtins | `len`, `abs`, `min`/`max`, `sum`, `round`, `pow`, `divmod`, `chr`/`ord`, `bin`/`hex`/`oct`, `int`/`float`/`str`/`bool`, `all`/`any`, `sorted`, `reversed`, `range`, `enumerate` |
 | String methods | Full Python-compatible set on compile path: `upper`/`lower`/`capitalize`/`title`/`swapcase`, `strip`/`lstrip`/`rstrip`, `startswith`/`endswith`, `split`/`rsplit`, `replace`, `join`, `find`/`rfind`/`index`/`rindex`, `count`, `isdigit`/`isalpha`/`isalnum`/`isspace`/`islower`/`isupper`/`istitle`/`isascii`, `center`/`ljust`/`rjust`/`zfill`, `removeprefix`/`removesuffix`, `partition`/`rpartition` |
 | `import json` | `loads`, `dumps`, `load`, `dump` |
-| `import py` | Stub host: `available`, `load`, `get`, `call`, `str` (default build: `available()` is false; other calls raise) |
+| `import py` | `available`, `load`, `get`, `call`, `str` (stub by default; real host with `HYPER_HAS_PYTHON=1`) |
 
 Integer `/`, `%`, `//` guard division by zero at runtime.
 
@@ -73,4 +73,4 @@ Integer `/`, `%`, `//` guard division by zero at runtime.
 
 ## Not compiled (see limitations)
 
-Generics, production GPU/SIMD for `@vectorize`, enabled CPython host linking — [Known limitations](known-limitations.md). Stub `import py` is on the compile path; see [CPython host bridge](python-host.md).
+Generics, production GPU/SIMD for `@vectorize` — [Known limitations](known-limitations.md). `import py` is on the compile path (stub or host); see [CPython host bridge](python-host.md).
