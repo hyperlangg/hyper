@@ -376,3 +376,39 @@ jobs:
           grep -q "ПРИВЕТ" "$HYPER_TMP/uc_run.txt"
           grep -qx "false" "$HYPER_TMP/uc_run.txt" && { echo "unicode case assertion failed"; exit 1; }
           true
+
+  python-host:
+    name: CPython host smoke (ubuntu)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Python development headers
+        run: sudo apt-get update && sudo apt-get install -y python3-dev
+
+      - name: Build
+        run: cargo build
+
+      - name: Host math smoke
+        env:
+          HYPER_HAS_PYTHON: "1"
+          HYPER_CODEGEN: cranelift
+        run: |
+          export HYPER_PYTHON_CFLAGS="$(python3-config --includes)"
+          export HYPER_PYTHON_LIBS="$(python3-config --ldflags --embed)"
+          cargo run --quiet -- run ci/runtime/py_host_math.hyp > /tmp/py_host_out.txt
+          head -n 1 /tmp/py_host_out.txt | grep -qx "true"
+          grep -q "3.14159" /tmp/py_host_out.txt
+          grep -qx "3.5" /tmp/py_host_out.txt || grep -q "^3\.5$" /tmp/py_host_out.txt
+          cargo run --quiet -- compile ci/runtime/py_host_math.hyp > /tmp/py_host_compile.txt
+          diff -u /tmp/py_host_out.txt /tmp/py_host_compile.txt
