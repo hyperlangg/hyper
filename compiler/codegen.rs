@@ -832,7 +832,7 @@ fn named_kind(map: &HashMap<String, ValueKind>, name: &str) -> ValueKind {
 fn needs_share_bind(kind: ValueKind) -> bool {
     matches!(
         kind,
-        ValueKind::List | ValueKind::Dict | ValueKind::Dynamic
+        ValueKind::List | ValueKind::Dict | ValueKind::Dynamic | ValueKind::Py
     )
 }
 
@@ -1060,6 +1060,107 @@ pub(crate) fn runtime_py_c_path() -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Optional CPython host link flags (`HYPER_HAS_PYTHON=1`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PythonHostFlags {
+    pub enabled: bool,
+    pub cflags: Vec<String>,
+    pub libs: Vec<String>,
+}
+
+pub(crate) fn python_host_enabled() -> bool {
+    match std::env::var("HYPER_HAS_PYTHON") {
+        Ok(v) => {
+            let t = v.trim().to_ascii_lowercase();
+            t == "1" || t == "true" || t == "yes" || t == "on"
+        }
+        Err(_) => false,
+    }
+}
+
+fn split_link_flags(s: &str) -> Vec<String> {
+    s.split_whitespace()
+        .filter(|p| !p.is_empty())
+        .map(|p| p.to_string())
+        .collect()
+}
+
+fn run_python3_config(args: &[&str]) -> Result<String, String> {
+    let output = Command::new("python3-config")
+        .args(args)
+        .output()
+        .map_err(|e| {
+            format!(
+                "HYPER_HAS_PYTHON=1 but python3-config failed ({e}); \
+                 set HYPER_PYTHON_CFLAGS and HYPER_PYTHON_LIBS"
+            )
+        })?;
+    if !output.status.success() {
+        return Err(format!(
+            "python3-config {} failed with status {}",
+            args.join(" "),
+            output.status
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Resolve include/link flags when the CPython host is requested.
+pub(crate) fn resolve_python_host_flags() -> Result<PythonHostFlags, String> {
+    if !python_host_enabled() {
+        return Ok(PythonHostFlags::default());
+    }
+    let cflags = match std::env::var("HYPER_PYTHON_CFLAGS") {
+        Ok(v) if !v.trim().is_empty() => split_link_flags(&v),
+        _ => split_link_flags(&run_python3_config(&["--includes"])?),
+    };
+    let libs = match std::env::var("HYPER_PYTHON_LIBS") {
+        Ok(v) if !v.trim().is_empty() => split_link_flags(&v),
+        _ => {
+            // Prefer embed flags (Py_Initialize in a non-interpreter binary).
+            match run_python3_config(&["--ldflags", "--embed"]) {
+                Ok(s) if !s.is_empty() => split_link_flags(&s),
+                _ => split_link_flags(&run_python3_config(&["--ldflags"])?),
+            }
+        }
+    };
+    Ok(PythonHostFlags {
+        enabled: true,
+        cflags,
+        libs,
+    })
+}
+
+pub(crate) fn apply_python_host_flags(cmd: &mut Command, flags: &PythonHostFlags, is_msvc: bool) {
+    if !flags.enabled {
+        return;
+    }
+    if is_msvc {
+        cmd.arg("/DHYPER_HAS_PYTHON=1");
+        for flag in &flags.cflags {
+            // Accept -Ipath from python3-config style or raw paths.
+            if let Some(rest) = flag.strip_prefix("-I") {
+                cmd.arg(format!("/I{rest}"));
+            } else if flag.starts_with('/') {
+                cmd.arg(flag);
+            } else {
+                cmd.arg(format!("/I{flag}"));
+            }
+        }
+        for flag in &flags.libs {
+            cmd.arg(flag);
+        }
+    } else {
+        cmd.arg("-DHYPER_HAS_PYTHON=1");
+        for flag in &flags.cflags {
+            cmd.arg(flag);
+        }
+        for flag in &flags.libs {
+            cmd.arg(flag);
+        }
+    }
+}
+
 pub(crate) fn runtime_mmap_c_path() -> Result<PathBuf, String> {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let path = manifest.join("compiler").join("runtime").join("hyper_rt_mmap.c");
@@ -1212,6 +1313,7 @@ fn emit_exe_cranelift(module: &IrModule, out_path: &str) -> Result<(), String> {
     let rt_builtins = runtime_builtins_c_path()?;
     let (cc, is_msvc) = find_cc()?;
     let out = normalize_exe_path(out_path);
+    let py_flags = resolve_python_host_flags()?;
 
     let status = if is_msvc {
         // cl / clang-cl: /Fe sets the executable name; /Fo keeps .obj junk out of cwd.
@@ -1222,8 +1324,8 @@ fn emit_exe_cranelift(module: &IrModule, out_path: &str) -> Result<(), String> {
         if !fo.ends_with('\\') && !fo.ends_with('/') {
             fo.push('\\');
         }
-        let status = Command::new(&cc)
-            .arg("/nologo")
+        let mut cmd = Command::new(&cc);
+        cmd.arg("/nologo")
             .arg("/D_CRT_SECURE_NO_WARNINGS")
             .arg(format!("/Fo{fo}"))
             .arg(format!("/Fe:{out}"))
@@ -1235,7 +1337,9 @@ fn emit_exe_cranelift(module: &IrModule, out_path: &str) -> Result<(), String> {
             .arg(rt_mmap.as_os_str())
             .arg(rt_io.as_os_str())
             .arg(rt_str.as_os_str())
-            .arg(rt_builtins.as_os_str())
+            .arg(rt_builtins.as_os_str());
+        apply_python_host_flags(&mut cmd, &py_flags, true);
+        let status = cmd
             .status()
             .map_err(|e| format!("failed to invoke {cc}: {e}"))?;
         let _ = std::fs::remove_dir_all(&fo_dir);
@@ -1262,6 +1366,7 @@ fn emit_exe_cranelift(module: &IrModule, out_path: &str) -> Result<(), String> {
             cmd.arg("-lm");
             cmd.arg("-pthread");
         }
+        apply_python_host_flags(&mut cmd, &py_flags, false);
         cmd.status()
             .map_err(|e| format!("failed to invoke {cc}: {e}"))?
     };
