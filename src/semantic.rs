@@ -664,7 +664,11 @@ impl TypeChecker {
             } => {
                 let ot = self.check_expr(object);
                 for a in args {
-                    let _ = self.check_expr(a);
+                    match a {
+                        CallArg::Positional(e) | CallArg::Named { value: e, .. } => {
+                            let _ = self.check_expr(e);
+                        }
+                    }
                 }
                 self.check_method_on_type(&ot, method, args.len())
             }
