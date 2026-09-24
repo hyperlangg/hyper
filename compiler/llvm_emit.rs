@@ -119,9 +119,8 @@ fn classify_runtime(func: &str) -> Option<(ValueKind, bool)> {
         "hyper_rt_json_dumps" => Some((ValueKind::Str, false)),
         "hyper_rt_json_dump" => Some((ValueKind::I64, false)),
         "hyper_rt_py_available" => Some((ValueKind::Bool, false)),
-        "hyper_rt_py_load" | "hyper_rt_py_get" | "hyper_rt_py_call" => {
-            Some((ValueKind::Dynamic, true))
-        }
+        "hyper_rt_py_load" | "hyper_rt_py_get" | "hyper_rt_py_call" | "hyper_rt_py_call_attr"
+        | "hyper_rt_py_eval" => Some((ValueKind::Dynamic, true)),
         "hyper_rt_py_str" => Some((ValueKind::Str, false)),
         "hyper_rt_handle_enter" => Some((ValueKind::I64, false)),
         "hyper_rt_handle_leave" => Some((ValueKind::Bool, false)),
@@ -254,7 +253,9 @@ declare i64 @hyper_rt_json_dump(i64, i64, i64, i64, i64, i64, i64, i64)
 declare i64 @hyper_rt_py_available()
 declare i64 @hyper_rt_py_load(i64, i64, i64, i64, i64)
 declare i64 @hyper_rt_py_get(i64, i64, i64, i64, i64, i64, i64)
-declare i64 @hyper_rt_py_call(i64, i64, i64, i64, i64, i64, i64)
+declare i64 @hyper_rt_py_call(i64, i64, i64, i64, i64, i64, i64, i64, i64)
+declare i64 @hyper_rt_py_call_attr(i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64)
+declare i64 @hyper_rt_py_eval(i64, i64, i64, i64, i64)
 declare i64 @hyper_rt_py_str(i64, i64, i64, i64)
 declare i64 @hyper_rt_handle_enter()
 declare i64 @hyper_rt_handle_leave()
