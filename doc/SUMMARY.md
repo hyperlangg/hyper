@@ -106,7 +106,7 @@
 
 - [File handling](standard-library/file-handling.md)
 - [JSON module](standard-library/json-module.md)
-- [`py` module](standard-library/py-module.md)
+- [`python` module](standard-library/py-module.md)
 
 # Errors
 
