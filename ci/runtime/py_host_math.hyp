@@ -1,11 +1,18 @@
-import py
+from python import Python
 
-print(py.available())
+print(Python.available())
 
-let math = py.load("math")
-let pi = py.get(math, "pi")
-print(pi)
-print(py.str(pi))
+let math = Python.import_module("math")
+print(math.pi)
+print(math.fabs(-3.5))
 
-let fabs = py.get(math, "fabs")
-print(py.call(fabs, [-3.5]))
+let text = Python.evaluate("'ok'")
+print(text)
+
+let xs = Python.evaluate("[10, 20, 30]")
+print(xs[0])
+print(len(xs))
+
+let encoded = Python.import_module("json")
+print(encoded.dumps([1, 2, 3]))
+print(encoded.dumps({"a": 1}, sort_keys=true))
