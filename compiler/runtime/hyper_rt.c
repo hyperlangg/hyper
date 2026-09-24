@@ -216,6 +216,15 @@ static void destroy_struct(RtStruct *st);
 
 extern void hyper_rt_py_incref(int64_t payload);
 extern void hyper_rt_py_decref(int64_t payload);
+extern void hyper_rt_py_write(int64_t payload);
+extern int64_t hyper_rt_py_len(int64_t payload);
+extern int64_t hyper_rt_py_getitem(
+    int64_t obj,
+    int64_t obj_kind,
+    int64_t idx,
+    int64_t idx_kind,
+    int64_t *out_kind
+);
 
 void hyper_rt_retain(int64_t payload, int64_t kind) {
     if (!payload) {
@@ -597,7 +606,7 @@ static void format_value(const RtValue *v) {
         fputs("<mmap file>", stdout);
         break;
     case KIND_PY:
-        fputs("<py>", stdout);
+        hyper_rt_py_write(v->payload);
         break;
     default:
         fputs("<?>", stdout);
@@ -824,6 +833,9 @@ int64_t hyper_rt_index_get(
     if (obj_kind == KIND_LIST) {
         return hyper_rt_list_get(obj, idx, out_kind);
     }
+    if (obj_kind == KIND_PY) {
+        return hyper_rt_py_getitem(obj, obj_kind, idx, idx_kind, out_kind);
+    }
     if (out_kind) {
         *out_kind = KIND_NONE;
     }
@@ -851,6 +863,45 @@ int64_t hyper_rt_list_len(int64_t list_h) {
     }
     const RtList *list = (const RtList *)(intptr_t)list_h;
     return (int64_t)list->len;
+}
+
+int64_t hyper_rt_dict_len(int64_t dict_h) {
+    if (!dict_h) {
+        return 0;
+    }
+    return (int64_t)((const RtDict *)(intptr_t)dict_h)->len;
+}
+
+int64_t hyper_rt_dict_key_at(int64_t dict_h, int64_t index) {
+    if (!dict_h || index < 0) {
+        return 0;
+    }
+    const RtDict *dict = (const RtDict *)(intptr_t)dict_h;
+    if ((size_t)index >= dict->len || !dict->entries) {
+        return 0;
+    }
+    const char *key = dict->entries[index].key;
+    return (int64_t)(intptr_t)(key ? key : "");
+}
+
+int64_t hyper_rt_dict_val_at(int64_t dict_h, int64_t index, int64_t *out_kind) {
+    if (!dict_h || index < 0) {
+        if (out_kind) {
+            *out_kind = KIND_NONE;
+        }
+        return 0;
+    }
+    const RtDict *dict = (const RtDict *)(intptr_t)dict_h;
+    if ((size_t)index >= dict->len || !dict->entries) {
+        if (out_kind) {
+            *out_kind = KIND_NONE;
+        }
+        return 0;
+    }
+    if (out_kind) {
+        *out_kind = dict->entries[index].value.kind;
+    }
+    return dict->entries[index].value.payload;
 }
 
 static void rt_fatal(int64_t line, const char *msg) {
@@ -885,6 +936,13 @@ int64_t hyper_rt_coll_len(int64_t payload, int64_t kind, int64_t line, int64_t l
     }
     if (kind == KIND_STR) {
         return utf8_char_len(payload);
+    }
+    if (kind == KIND_PY) {
+        int64_t n = hyper_rt_py_len(payload);
+        if (n < 0) {
+            rt_fatal(line, "this host value has no length");
+        }
+        return n;
     }
     rt_fatal(line, "this type has no method 'len'");
     return 0;
