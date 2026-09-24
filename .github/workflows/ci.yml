@@ -13,6 +13,8 @@ jobs:
   build-and-smoke:
     name: Build + smoke (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    env:
+      HYPER_HAS_PYTHON: "0"
     strategy:
       fail-fast: false
       matrix:
@@ -409,6 +411,11 @@ jobs:
           cargo run --quiet -- run ci/runtime/py_host_math.hyp > /tmp/py_host_out.txt
           head -n 1 /tmp/py_host_out.txt | grep -qx "true"
           grep -q "3.14159" /tmp/py_host_out.txt
-          grep -qx "3.5" /tmp/py_host_out.txt || grep -q "^3\.5$" /tmp/py_host_out.txt
+          grep -qx "3.5" /tmp/py_host_out.txt
+          grep -qx "ok" /tmp/py_host_out.txt
+          grep -qx "10" /tmp/py_host_out.txt
+          grep -qx "3" /tmp/py_host_out.txt
+          grep -qx '\[1, 2, 3\]' /tmp/py_host_out.txt
+          grep -q '"a"' /tmp/py_host_out.txt
           cargo run --quiet -- compile ci/runtime/py_host_math.hyp > /tmp/py_host_compile.txt
           diff -u /tmp/py_host_out.txt /tmp/py_host_compile.txt
