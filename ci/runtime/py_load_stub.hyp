@@ -1,4 +1,4 @@
-import py
+from python import Python
 
-let math = py.load("math")
+let math = Python.import_module("math")
 print(math)
