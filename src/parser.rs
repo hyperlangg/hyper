@@ -311,7 +311,7 @@ impl Parser {
                     let mut args = Vec::new();
                     if !self.check(&TokenType::RightParen) {
                         loop {
-                            args.push(self.expression()?);
+                            args.push(self.parse_call_argument()?);
                             if !self.match_types(&[TokenType::Comma]) {
                                 break;
                             }
@@ -1136,10 +1136,14 @@ impl Parser {
     fn parse_call_argument(&mut self) -> Result<CallArg, ()> {
         if self.check(&TokenType::Identifier) {
             let next_idx = self.current + 1;
-            if next_idx < self.tokens.len() && self.tokens[next_idx].token_type == TokenType::Colon
+            if next_idx < self.tokens.len()
+                && matches!(
+                    self.tokens[next_idx].token_type,
+                    TokenType::Colon | TokenType::Equal
+                )
             {
                 let name = self.advance().lexeme.clone();
-                self.advance(); // colon
+                self.advance();
                 let value = self.expression()?;
                 return Ok(CallArg::Named { name, value });
             }
