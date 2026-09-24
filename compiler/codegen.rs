@@ -48,8 +48,8 @@ pub(crate) enum ValueKind {
     Struct,
     File,
     Mmap,
-    /// Host object from the CPython bridge (`import py`).
-    #[allow(dead_code)] // set when host-enabled `py.load` returns without dynamic out-kind
+    /// Host object from the CPython bridge (`from python import Python`).
+    #[allow(dead_code)] // host values usually travel as Dynamic via out_kind
     Py,
     /// Element kind known only at runtime (e.g. after index_get).
     Dynamic,
@@ -223,6 +223,8 @@ struct RuntimeIds {
     py_load: FuncId,
     py_get: FuncId,
     py_call: FuncId,
+    py_call_attr: FuncId,
+    py_eval: FuncId,
     py_str: FuncId,
     handle_enter: FuncId,
     handle_leave: FuncId,
@@ -611,7 +613,9 @@ fn declare_runtime<M: Module>(module: &mut M) -> Result<RuntimeIds, String> {
     let py_available = declare_file("hyper_rt_py_available", 0, 1)?;
     let py_load = declare_file("hyper_rt_py_load", 5, 1)?;
     let py_get = declare_file("hyper_rt_py_get", 7, 1)?;
-    let py_call = declare_file("hyper_rt_py_call", 7, 1)?;
+    let py_call = declare_file("hyper_rt_py_call", 9, 1)?;
+    let py_call_attr = declare_file("hyper_rt_py_call_attr", 11, 1)?;
+    let py_eval = declare_file("hyper_rt_py_eval", 5, 1)?;
     let py_str = declare_file("hyper_rt_py_str", 4, 1)?;
     let handle_enter = declare_file("hyper_rt_handle_enter", 0, 1)?;
     let handle_leave = declare_file("hyper_rt_handle_leave", 0, 1)?;
@@ -759,6 +763,8 @@ fn declare_runtime<M: Module>(module: &mut M) -> Result<RuntimeIds, String> {
         py_load,
         py_get,
         py_call,
+        py_call_attr,
+        py_eval,
         py_str,
         handle_enter,
         handle_leave,
@@ -1068,13 +1074,20 @@ pub(crate) struct PythonHostFlags {
     pub libs: Vec<String>,
 }
 
-pub(crate) fn python_host_enabled() -> bool {
+/// `0` / `false` forces the stub. `1` / `true` requires a CPython link.
+/// Unset or `auto` links the host when `python3-config` (or `HYPER_PYTHON_*`) is available.
+fn python_host_request() -> Option<bool> {
     match std::env::var("HYPER_HAS_PYTHON") {
         Ok(v) => {
             let t = v.trim().to_ascii_lowercase();
-            t == "1" || t == "true" || t == "yes" || t == "on"
+            match t.as_str() {
+                "0" | "false" | "no" | "off" => Some(false),
+                "1" | "true" | "yes" | "on" => Some(true),
+                "auto" | "" => None,
+                _ => Some(false),
+            }
         }
-        Err(_) => false,
+        Err(_) => None,
     }
 }
 
@@ -1105,25 +1118,55 @@ fn run_python3_config(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// Resolve include/link flags when the CPython host is requested.
+/// Resolve include/link flags. Forced off stays a stub. Forced on errors if
+/// CPython cannot be found. Auto (the default) enables the host when it can.
 pub(crate) fn resolve_python_host_flags() -> Result<PythonHostFlags, String> {
-    if !python_host_enabled() {
+    if python_host_request() == Some(false) {
         return Ok(PythonHostFlags::default());
     }
+    let forced = python_host_request() == Some(true);
     let cflags = match std::env::var("HYPER_PYTHON_CFLAGS") {
         Ok(v) if !v.trim().is_empty() => split_link_flags(&v),
-        _ => split_link_flags(&run_python3_config(&["--includes"])?),
+        _ => match run_python3_config(&["--includes"]) {
+            Ok(s) if !s.is_empty() => split_link_flags(&s),
+            Ok(_) if forced => {
+                return Err("HYPER_HAS_PYTHON=1 but python3-config --includes was empty".into());
+            }
+            Ok(_) => return Ok(PythonHostFlags::default()),
+            Err(e) if forced => return Err(e),
+            Err(_) => return Ok(PythonHostFlags::default()),
+        },
     };
     let libs = match std::env::var("HYPER_PYTHON_LIBS") {
         Ok(v) if !v.trim().is_empty() => split_link_flags(&v),
         _ => {
-            // Prefer embed flags (Py_Initialize in a non-interpreter binary).
             match run_python3_config(&["--ldflags", "--embed"]) {
                 Ok(s) if !s.is_empty() => split_link_flags(&s),
-                _ => split_link_flags(&run_python3_config(&["--ldflags"])?),
+                _ => match run_python3_config(&["--ldflags"]) {
+                    Ok(s) if !s.is_empty() => split_link_flags(&s),
+                    Ok(_) if forced => {
+                        return Err(
+                            "HYPER_HAS_PYTHON=1 but python3-config did not report link flags"
+                                .into(),
+                        );
+                    }
+                    Ok(_) => return Ok(PythonHostFlags::default()),
+                    Err(e) if forced => return Err(e),
+                    Err(_) => return Ok(PythonHostFlags::default()),
+                },
             }
         }
     };
+    if cflags.is_empty() || libs.is_empty() {
+        if forced {
+            return Err(
+                "HYPER_HAS_PYTHON=1 but CPython include/link flags were not found; \
+                 set HYPER_PYTHON_CFLAGS and HYPER_PYTHON_LIBS"
+                    .into(),
+            );
+        }
+        return Ok(PythonHostFlags::default());
+    }
     Ok(PythonHostFlags {
         enabled: true,
         cflags,
@@ -1546,6 +1589,8 @@ fn py_runtime_call(func: &str, runtime: &RuntimeIds) -> Option<(FuncId, ValueKin
         "hyper_rt_py_load" => Some((runtime.py_load, ValueKind::Dynamic, true)),
         "hyper_rt_py_get" => Some((runtime.py_get, ValueKind::Dynamic, true)),
         "hyper_rt_py_call" => Some((runtime.py_call, ValueKind::Dynamic, true)),
+        "hyper_rt_py_call_attr" => Some((runtime.py_call_attr, ValueKind::Dynamic, true)),
+        "hyper_rt_py_eval" => Some((runtime.py_eval, ValueKind::Dynamic, true)),
         "hyper_rt_py_str" => Some((runtime.py_str, ValueKind::Str, false)),
         _ => None,
     }
