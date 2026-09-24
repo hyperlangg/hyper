@@ -113,6 +113,10 @@ struct Lowerer {
     var_files: HashSet<String>,
     /// local variable → memory-mapped file handle (for mmap method lowering)
     var_mmaps: HashSet<String>,
+    /// `from python import Python` — the bound name is the host namespace
+    py_namespaces: HashSet<String>,
+    /// locals that hold a CPython host value (module, callable, container, …)
+    py_vars: HashSet<String>,
     /// local variable → fixed integer width from a type annotation
     var_int_widths: HashMap<String, IntWidth>,
     /// SSA value → integer width (when known)
@@ -149,6 +153,8 @@ impl Lowerer {
             var_structs: HashMap::new(),
             var_files: HashSet::new(),
             var_mmaps: HashSet::new(),
+            py_namespaces: HashSet::new(),
+            py_vars: HashSet::new(),
             var_int_widths: HashMap::new(),
             value_int_widths: HashMap::new(),
             fn_struct_returns: HashMap::new(),
@@ -364,13 +370,72 @@ impl Lowerer {
         dest
     }
 
-    fn lower_py_call(&mut self, method: &str, args: &[Expr]) -> ValueId {
+    fn const_str(&mut self, value: &str) -> ValueId {
+        let dest = self.fresh_value();
+        self.emit(IrInstr::ConstStr {
+            dest,
+            value: value.to_string(),
+        });
+        dest
+    }
+
+    fn load_name(&mut self, name: &str) -> ValueId {
+        let dest = self.fresh_value();
+        self.emit(IrInstr::Load {
+            dest,
+            name: name.to_string(),
+        });
+        dest
+    }
+
+    fn callarg_exprs(&mut self, args: &[CallArg]) -> Vec<Expr> {
+        let mut out = Vec::new();
+        for arg in args {
+            match arg {
+                CallArg::Positional(e) => out.push(e.clone()),
+                CallArg::Named { name, value } => {
+                    self.error(format!(
+                        "named argument '{name}' is only supported on a Python host call"
+                    ));
+                    out.push(value.clone());
+                }
+            }
+        }
+        out
+    }
+
+    fn host_args(&mut self, args: &[CallArg]) -> (ValueId, ValueId) {
+        let mut items = Vec::new();
+        let mut entries = Vec::new();
+        for arg in args {
+            match arg {
+                CallArg::Positional(e) => items.push(self.lower_expr(e)),
+                CallArg::Named { name, value } => {
+                    let key = self.const_str(name);
+                    let val = self.lower_expr(value);
+                    entries.push((key, val));
+                }
+            }
+        }
+        let list = self.fresh_value();
+        self.emit(IrInstr::MakeList { dest: list, items });
+        let kwargs = self.fresh_value();
+        self.emit(IrInstr::MakeDict {
+            dest: kwargs,
+            entries,
+        });
+        (list, kwargs)
+    }
+
+    /// `from python import Python` namespace: `available`, `import_module`, `evaluate`, `str`.
+    fn lower_python_ns(&mut self, method: &str, args: &[CallArg]) -> ValueId {
+        let args = self.callarg_exprs(args);
         let line = self.line_arg();
         let dest = self.fresh_value();
         match method {
             "available" => {
                 if !args.is_empty() {
-                    self.error("py.available expects 0 arguments");
+                    self.error("Python.available expects 0 arguments");
                     return self.error_value();
                 }
                 self.emit(IrInstr::Call {
@@ -379,9 +444,9 @@ impl Lowerer {
                     args: vec![],
                 });
             }
-            "load" => {
+            "import_module" => {
                 if args.len() != 1 {
-                    self.error("py.load expects 1 argument");
+                    self.error("Python.import_module expects 1 argument");
                     return self.error_value();
                 }
                 let name = self.lower_expr(&args[0]);
@@ -391,35 +456,21 @@ impl Lowerer {
                     args: vec![name, line],
                 });
             }
-            "get" => {
-                if args.len() != 2 {
-                    self.error("py.get expects 2 arguments");
+            "evaluate" => {
+                if args.len() != 1 {
+                    self.error("Python.evaluate expects 1 argument");
                     return self.error_value();
                 }
-                let obj = self.lower_expr(&args[0]);
-                let name = self.lower_expr(&args[1]);
+                let code = self.lower_expr(&args[0]);
                 self.emit(IrInstr::Call {
                     dest,
-                    func: "hyper_rt_py_get".to_string(),
-                    args: vec![obj, name, line],
-                });
-            }
-            "call" => {
-                if args.len() != 2 {
-                    self.error("py.call expects 2 arguments");
-                    return self.error_value();
-                }
-                let fn_v = self.lower_expr(&args[0]);
-                let args_v = self.lower_expr(&args[1]);
-                self.emit(IrInstr::Call {
-                    dest,
-                    func: "hyper_rt_py_call".to_string(),
-                    args: vec![fn_v, args_v, line],
+                    func: "hyper_rt_py_eval".to_string(),
+                    args: vec![code, line],
                 });
             }
             "str" => {
                 if args.len() != 1 {
-                    self.error("py.str expects 1 argument");
+                    self.error("Python.str expects 1 argument");
                     return self.error_value();
                 }
                 let obj = self.lower_expr(&args[0]);
@@ -430,11 +481,82 @@ impl Lowerer {
                 });
             }
             other => {
-                self.error(format!("py has no method '{other}'"));
+                self.error(format!("Python has no method '{other}'"));
                 return self.error_value();
             }
         }
         dest
+    }
+
+    fn lower_host_call_attr(&mut self, obj: ValueId, method: &str, args: &[CallArg]) -> ValueId {
+        let name = self.const_str(method);
+        let (list, kwargs) = self.host_args(args);
+        let line = self.line_arg();
+        let dest = self.fresh_value();
+        self.emit(IrInstr::Call {
+            dest,
+            func: "hyper_rt_py_call_attr".to_string(),
+            args: vec![obj, name, list, kwargs, line],
+        });
+        dest
+    }
+
+    fn lower_host_call_value(&mut self, obj: ValueId, args: &[CallArg]) -> ValueId {
+        let (list, kwargs) = self.host_args(args);
+        let line = self.line_arg();
+        let dest = self.fresh_value();
+        self.emit(IrInstr::Call {
+            dest,
+            func: "hyper_rt_py_call".to_string(),
+            args: vec![obj, list, kwargs, line],
+        });
+        dest
+    }
+
+    fn lower_host_get(&mut self, obj: ValueId, field: &str) -> ValueId {
+        let name = self.const_str(field);
+        let line = self.line_arg();
+        let dest = self.fresh_value();
+        self.emit(IrInstr::Call {
+            dest,
+            func: "hyper_rt_py_get".to_string(),
+            args: vec![obj, name, line],
+        });
+        dest
+    }
+
+    fn yields_host(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::CallMethod { object, method, .. } => {
+                if let Expr::Variable { name, .. } = object.as_ref() {
+                    if self.py_namespaces.contains(name)
+                        && matches!(method.as_str(), "import_module" | "evaluate")
+                    {
+                        return true;
+                    }
+                    if self.py_vars.contains(name) {
+                        return true;
+                    }
+                }
+                self.yields_host(object)
+            }
+            Expr::GetField { object, .. } => self.py_vars.contains(object),
+            Expr::Variable { name, .. } => self.py_vars.contains(name),
+            Expr::Call { callee, .. } => match callee.as_ref() {
+                Expr::Variable { name, .. } => self.py_vars.contains(name),
+                other => self.yields_host(other),
+            },
+            Expr::Index { object, .. } => self.yields_host(object),
+            _ => false,
+        }
+    }
+
+    fn note_py_binding(&mut self, name: &str, initializer: &Expr) {
+        if self.yields_host(initializer) {
+            self.py_vars.insert(name.to_string());
+        } else {
+            self.py_vars.remove(name);
+        }
     }
 
     fn lower_file_method(&mut self, object: &str, method: &str, args: &[Expr]) -> ValueId {
@@ -1276,6 +1398,7 @@ impl Lowerer {
             let saved_next_block = self.next_block;
             let saved_var_structs = self.var_structs.clone();
             let saved_var_files = self.var_files.clone();
+            let saved_py_vars = self.py_vars.clone();
             let saved_var_mmaps = self.var_mmaps.clone();
             let saved_loops = std::mem::take(&mut self.loop_stack);
             self.next_value = 0;
@@ -1306,6 +1429,7 @@ impl Lowerer {
             self.next_block = saved_next_block;
             self.var_structs = saved_var_structs;
             self.var_files = saved_var_files;
+            self.py_vars = saved_py_vars;
             self.var_mmaps = saved_var_mmaps;
             self.loop_stack = saved_loops;
         }
@@ -1322,14 +1446,17 @@ impl Lowerer {
                 return;
             }
         }
-        if module == "py" {
-            if module::builtin_module_members(module)
-                .is_some_and(|members| members.contains(&item.name.as_str()))
-            {
-                self.call_aliases
-                    .insert(bind, format!("hyper_rt_py_{}", item.name));
+        if module == "python" {
+            if item.name == "Python" {
+                let bind = item.alias.as_ref().unwrap_or(&item.name).clone();
+                self.py_namespaces.insert(bind);
                 return;
             }
+            self.error(format!(
+                "python has no member '{}'; use `from python import Python`",
+                item.name
+            ));
+            return;
         }
         let mangled = module::mangle_module_fn(module, &item.name);
         if let Some(layout) = self.structs.get(&mangled).cloned() {
@@ -1459,6 +1586,7 @@ impl Lowerer {
                 let saved_next_block = self.next_block;
                 let saved_var_structs = self.var_structs.clone();
                 let saved_var_files = self.var_files.clone();
+            let saved_py_vars = self.py_vars.clone();
             let saved_var_mmaps = self.var_mmaps.clone();
                 let saved_loops = std::mem::take(&mut self.loop_stack);
                 self.next_value = 0;
@@ -1489,6 +1617,7 @@ impl Lowerer {
                 self.next_block = saved_next_block;
                 self.var_structs = saved_var_structs;
                 self.var_files = saved_var_files;
+            self.py_vars = saved_py_vars;
             self.var_mmaps = saved_var_mmaps;
                 self.loop_stack = saved_loops;
             }
@@ -1505,6 +1634,7 @@ impl Lowerer {
                     let saved_next_block = self.next_block;
                     let saved_var_structs = self.var_structs.clone();
                     let saved_var_files = self.var_files.clone();
+            let saved_py_vars = self.py_vars.clone();
             let saved_var_mmaps = self.var_mmaps.clone();
                     let saved_loops = std::mem::take(&mut self.loop_stack);
                     self.next_value = 0;
@@ -1525,6 +1655,7 @@ impl Lowerer {
                     self.next_block = saved_next_block;
                     self.var_structs = saved_var_structs;
                     self.var_files = saved_var_files;
+            self.py_vars = saved_py_vars;
             self.var_mmaps = saved_var_mmaps;
                     self.loop_stack = saved_loops;
                 }
@@ -1807,6 +1938,7 @@ impl Lowerer {
             Expr::Assign { name, value } => {
                 self.note_struct_binding(name, value);
                 self.note_file_binding(name, value);
+                self.note_py_binding(name, value);
                 let v = self.lower_expr(value);
                 let v = if let Some(w) = self.var_int_widths.get(name).copied() {
                     self.wrap_int(v, w)
@@ -1820,6 +1952,10 @@ impl Lowerer {
                 v
             }
             Expr::GetField { object, field } => {
+                if self.py_vars.contains(object) {
+                    let obj = self.load_name(object);
+                    return self.lower_host_get(obj, field);
+                }
                 if let Some(mod_name) = self.module_aliases.get(object).cloned() {
                     let dest = self.fresh_value();
                     self.emit(IrInstr::Load {
@@ -1899,6 +2035,10 @@ impl Lowerer {
             }
             Expr::Call { callee, args } => {
                 if let Expr::Variable { name, .. } = callee.as_ref() {
+                    if self.py_vars.contains(name) {
+                        let obj = self.load_name(name);
+                        return self.lower_host_call_value(obj, args);
+                    }
                     if name == "open" {
                         return self.lower_open(args);
                     }
@@ -1945,13 +2085,24 @@ impl Lowerer {
                 method,
                 args,
             } => {
+                if let Expr::Variable { name: object_name, .. } = object.as_ref() {
+                    if self.py_namespaces.contains(object_name) {
+                        return self.lower_python_ns(method, args);
+                    }
+                    if self.py_vars.contains(object_name) {
+                        let obj = self.load_name(object_name);
+                        return self.lower_host_call_attr(obj, method, args);
+                    }
+                } else if self.yields_host(object) {
+                    let obj = self.lower_expr(object);
+                    return self.lower_host_call_attr(obj, method, args);
+                }
+                let args_owned = self.callarg_exprs(args);
+                let args: &[Expr] = &args_owned;
                 if let Expr::Variable { name: object, .. } = object.as_ref() {
                     if let Some(mod_name) = self.module_aliases.get(object).cloned() {
                         if mod_name == "json" {
                             return self.lower_json_call(method, args);
-                        }
-                        if mod_name == "py" {
-                            return self.lower_py_call(method, args);
                         }
                         let struct_key = module::mangle_module_fn(&mod_name, method);
                         if self.structs.contains_key(&struct_key) {
@@ -2268,6 +2419,7 @@ impl Lowerer {
             } => {
                 self.note_struct_binding(name, initializer);
                 self.note_file_binding(name, initializer);
+                self.note_py_binding(name, initializer);
                 let v = self.lower_expr(initializer);
                 let v = if let Some(w) = IntWidth::from_type_ann(type_ann) {
                     self.var_int_widths.insert(name.clone(), w);
@@ -2379,6 +2531,7 @@ impl Lowerer {
                             let saved_loops = std::mem::take(&mut self.loop_stack);
                             let saved_var_structs = self.var_structs.clone();
                             let saved_var_files = self.var_files.clone();
+            let saved_py_vars = self.py_vars.clone();
                             let saved_var_mmaps = self.var_mmaps.clone();
                             let saved_var_widths = self.var_int_widths.clone();
                             self.next_value = 0;
@@ -2399,6 +2552,7 @@ impl Lowerer {
                             self.loop_stack = saved_loops;
                             self.var_structs = saved_var_structs;
                             self.var_files = saved_var_files;
+            self.py_vars = saved_py_vars;
                             self.var_mmaps = saved_var_mmaps;
                             self.var_int_widths = saved_var_widths;
 
@@ -2567,6 +2721,7 @@ impl Lowerer {
                 let saved_next_block = self.next_block;
                 let saved_var_structs = self.var_structs.clone();
                 let saved_var_files = self.var_files.clone();
+            let saved_py_vars = self.py_vars.clone();
             let saved_var_mmaps = self.var_mmaps.clone();
                 let saved_loops = std::mem::take(&mut self.loop_stack);
                 self.next_value = 0;
@@ -2588,6 +2743,7 @@ impl Lowerer {
                 self.next_block = saved_next_block;
                 self.var_structs = saved_var_structs;
                 self.var_files = saved_var_files;
+            self.py_vars = saved_py_vars;
             self.var_mmaps = saved_var_mmaps;
                 self.loop_stack = saved_loops;
             }
@@ -3293,13 +3449,14 @@ mod tests {
     }
 
     #[test]
-    fn py_import_lowers_for_compile() {
+    fn python_import_lowers_for_compile() {
         let module = lower_source(
-            "import py\n\
-             print(py.available())\n\
-             let m = py.load(\"math\")\n",
+            "from python import Python\n\
+             let math = Python.import_module(\"math\")\n\
+             print(math.pi)\n\
+             print(math.fabs(-3.5))\n",
         )
-        .expect("py import should lower");
+        .expect("python import should lower");
         let calls: Vec<&str> = module
             .main
             .iter()
@@ -3311,7 +3468,8 @@ mod tests {
                 }
             })
             .collect();
-        assert!(calls.contains(&"hyper_rt_py_available"));
         assert!(calls.contains(&"hyper_rt_py_load"));
+        assert!(calls.contains(&"hyper_rt_py_get"));
+        assert!(calls.contains(&"hyper_rt_py_call_attr"));
     }
 }
