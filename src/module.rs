@@ -40,7 +40,7 @@ pub fn mangle_module_fn(module: &str, func: &str) -> String {
 pub fn builtin_module_members(module: &str) -> Option<&'static [&'static str]> {
     match module {
         "json" => Some(&["loads", "dumps", "load", "dump"]),
-        "py" => Some(&["available", "load", "get", "call", "str"]),
+        "python" => Some(&["Python"]),
         _ => None,
     }
 }
