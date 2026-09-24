@@ -74,7 +74,7 @@ pub enum Expr {
     CallMethod {
         object: Box<Expr>,
         method: String,
-        args: Vec<Expr>,
+        args: Vec<CallArg>,
     },
     List(Vec<Expr>),
     Dict(Vec<(Expr, Expr)>),
