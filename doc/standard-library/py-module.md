@@ -1,49 +1,54 @@
-# `py` module (CPython host)
+# `python` module (CPython host)
 
-`py` is a **builtin module**. It does not reimplement Python packages. When the host is enabled, it talks to the **installed CPython** on the machine through the C API. The default toolchain build ships a **stub**: `available()` is false and other calls raise a clear runtime error so CI needs no Python install.
+Hyper does not reimplement Python packages. `from python import Python` embeds the **installed CPython** and loads its modules through the C API. Hyper itself stays AOT: the bridge is linked into the executable.
 
-Design and milestones: [CPython host bridge](../compiler/python-host.md).
+The default toolchain **links the real host when `python3-config` is available**. Otherwise it ships a stub: `Python.available()` is false and `import_module` / `evaluate` raise **RuntimeError** (exit **70**). Force the stub with `HYPER_HAS_PYTHON=0`, or require the host with `HYPER_HAS_PYTHON=1`. See [Building](../building.md) and [CPython host bridge](../compiler/python-host.md).
 
 ## Import
 
 ```hyper
-import py
+from python import Python
 ```
 
-## Functions
+## Namespace
 
-| Function | Result |
-|----------|--------|
-| `py.available()` | `true` if this binary was linked with a CPython host |
-| `py.load(name)` | Import a host module by name (host-enabled builds) |
-| `py.get(obj, name)` | Attribute lookup on a host value |
-| `py.call(fn, args)` | Call a host callable; `args` is a Hyper list of scalars / host values |
-| `py.str(obj)` | Host `str(obj)` → Hyper string |
+| Call | Result |
+|------|--------|
+| `Python.available()` | `true` when this binary was linked with a CPython host |
+| `Python.import_module(name)` | Load an installed module (`"math"`, `"json"`, `"numpy"`, …) |
+| `Python.evaluate(expr)` | Evaluate one Python expression |
+| `Python.str(obj)` | Host `str(obj)` → Hyper string |
 
-Scalars returned from the host (int / float / bool / str / `None`) unbox to Hyper kinds. Modules and other objects stay as host values (`<py>` when printed).
+On a host value:
 
-Host loads go through `py.load` — Hyper does not silently rewrite `import numpy` as a Hyper module.
+- `mod.name` reads an attribute
+- `mod.name(args)` and `mod.name(arg, key=value)` call it; Hyper lists and dicts become Python lists and dicts
+- `fn(args)` calls a host callable stored in a variable
+- `obj[index]` indexes a host container
+- `len(obj)` uses the host length when the value is still a host object
+- `print(obj)` prints the host `str(obj)`
 
-## Stub vs host
+Scalars (int, float, bool, str, `None`) unbox to Hyper values. Modules, callables, and containers stay host values.
 
-| Build | Behavior |
-|-------|----------|
-| Default | `available()` → `false`; `load` / `get` / `call` / `str` → **RuntimeError** (exit **70**) |
-| `HYPER_HAS_PYTHON=1` | Real CPython import/call path (see [python-host.md](../compiler/python-host.md) and [Building](../building.md)) |
+`import numpy` is not a Hyper module. Load it with `Python.import_module("numpy")`.
 
-## Example (host enabled)
+## Example
 
 ```hyper
-import py
+from python import Python
 
-print(py.available())
-let math = py.load("math")
-print(py.get(math, "pi"))
-let fabs = py.get(math, "fabs")
-print(py.call(fabs, [-3.5]))
+let math = Python.import_module("math")
+print(math.pi)
+print(math.fabs(-3.5))
+
+let np = Python.import_module("numpy")
+let array = np.array([1, 2, 3, 4, 5])
+print(array)
 ```
+
+`numpy` must be installed in the same CPython that Hyper links against.
 
 ## Related
 
 - [CPython host bridge](../compiler/python-host.md)
-- [JSON module](json-module.md) — same builtin-module wiring pattern
+- [JSON module](json-module.md)
