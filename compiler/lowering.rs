@@ -427,9 +427,84 @@ impl Lowerer {
         (list, kwargs)
     }
 
+    fn overlaps_hyper_method(method: &str) -> bool {
+        matches!(
+            method,
+            "len" | "append" | "keys"
+                | "upper" | "lower" | "capitalize" | "title" | "swapcase"
+                | "strip" | "lstrip" | "rstrip" | "startswith" | "endswith"
+                | "split" | "rsplit" | "replace" | "join" | "find" | "rfind"
+                | "index" | "rindex" | "count" | "isdigit" | "isalpha" | "isalnum"
+                | "isspace" | "islower" | "isupper" | "istitle" | "isascii"
+                | "center" | "ljust" | "rjust" | "zfill" | "removeprefix"
+                | "removesuffix" | "partition" | "rpartition"
+        )
+    }
+
+    /// Host values unbox to Hyper strings and collections. A later method that
+    /// exists on both sides checks the runtime kind.
+    fn lower_py_or_hyper_method(
+        &mut self,
+        object_name: &str,
+        method: &str,
+        args: &[CallArg],
+    ) -> ValueId {
+        let obj = self.load_name(object_name);
+        let is_py = self.fresh_value();
+        self.emit(IrInstr::Call {
+            dest: is_py,
+            func: "hyper_rt_is_py".to_string(),
+            args: vec![obj],
+        });
+        let then_b = self.fresh_block();
+        let else_b = self.fresh_block();
+        let merge_b = self.fresh_block();
+        let result_name = format!("__py_m_{then_b}");
+        self.emit(IrInstr::Branch {
+            cond: is_py,
+            then_block: then_b,
+            else_block: else_b,
+        });
+        self.emit(IrInstr::Label { block: then_b });
+        let host_v = self.lower_host_call_attr(obj, method, args);
+        self.emit(IrInstr::Store {
+            name: result_name.clone(),
+            value: host_v,
+        });
+        self.emit(IrInstr::Jump { target: merge_b });
+        self.emit(IrInstr::Label { block: else_b });
+        self.py_vars.remove(object_name);
+        let hyper_v = self.lower_expr(&Expr::CallMethod {
+            object: Box::new(Expr::Variable {
+                name: object_name.to_string(),
+                line: self.current_line,
+            }),
+            method: method.to_string(),
+            args: args.to_vec(),
+        });
+        self.py_vars.insert(object_name.to_string());
+        self.emit(IrInstr::Store {
+            name: result_name.clone(),
+            value: hyper_v,
+        });
+        self.emit(IrInstr::Jump { target: merge_b });
+        self.emit(IrInstr::Label { block: merge_b });
+        let dest = self.fresh_value();
+        self.emit(IrInstr::Load {
+            dest,
+            name: result_name,
+        });
+        dest
+    }
+
     /// `from python import Python` namespace: `available`, `module`, `evaluate`, `str`.
     fn lower_python_ns(&mut self, method: &str, args: &[CallArg]) -> ValueId {
-        let args = self.callarg_exprs(args);
+        let args: Vec<Expr> = args
+            .iter()
+            .map(|arg| match arg {
+                CallArg::Positional(e) | CallArg::Named { value: e, .. } => e.clone(),
+            })
+            .collect();
         let line = self.line_arg();
         let dest = self.fresh_value();
         match method {
@@ -2090,6 +2165,9 @@ impl Lowerer {
                         return self.lower_python_ns(method, args);
                     }
                     if self.py_vars.contains(object_name) {
+                        if Self::overlaps_hyper_method(method) {
+                            return self.lower_py_or_hyper_method(object_name, method, args);
+                        }
                         let obj = self.load_name(object_name);
                         return self.lower_host_call_attr(obj, method, args);
                     }
@@ -3471,5 +3549,29 @@ mod tests {
         assert!(calls.contains(&"hyper_rt_py_load"));
         assert!(calls.contains(&"hyper_rt_py_get"));
         assert!(calls.contains(&"hyper_rt_py_call_attr"));
+    }
+
+    #[test]
+    fn python_unboxed_string_keeps_hyper_methods() {
+        let module = lower_source(
+            "from python import Python\n\
+             let text = Python.evaluate(\"'ab'\")\n\
+             print(text.upper())\n",
+        )
+        .expect("unboxed host string should lower");
+        let calls: Vec<&str> = module
+            .main
+            .iter()
+            .filter_map(|i| {
+                if let IrInstr::Call { func, .. } = i {
+                    Some(func.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert!(calls.contains(&"hyper_rt_is_py"));
+        assert!(calls.contains(&"hyper_rt_py_call_attr"));
+        assert!(calls.contains(&"hyper_rt_str_upper"));
     }
 }
