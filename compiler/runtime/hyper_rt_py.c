@@ -444,10 +444,10 @@ int64_t hyper_rt_py_load(
 ) {
     (void)line_kind;
     py_ensure(line);
-    const char *mod = require_cstr(name, name_kind, line, "Python.import_module");
+    const char *mod = require_cstr(name, name_kind, line, "Python.module");
     PyObject *obj = PyImport_ImportModule(mod);
     if (!obj) {
-        py_fail(line, "Python.import_module failed");
+        py_fail(line, "Python.module failed");
     }
     if (out_kind) {
         *out_kind = KIND_PY;

@@ -427,7 +427,7 @@ impl Lowerer {
         (list, kwargs)
     }
 
-    /// `from python import Python` namespace: `available`, `import_module`, `evaluate`, `str`.
+    /// `from python import Python` namespace: `available`, `module`, `evaluate`, `str`.
     fn lower_python_ns(&mut self, method: &str, args: &[CallArg]) -> ValueId {
         let args = self.callarg_exprs(args);
         let line = self.line_arg();
@@ -444,9 +444,9 @@ impl Lowerer {
                     args: vec![],
                 });
             }
-            "import_module" => {
+            "module" => {
                 if args.len() != 1 {
-                    self.error("Python.import_module expects 1 argument");
+                    self.error("Python.module expects 1 argument");
                     return self.error_value();
                 }
                 let name = self.lower_expr(&args[0]);
@@ -530,7 +530,7 @@ impl Lowerer {
             Expr::CallMethod { object, method, .. } => {
                 if let Expr::Variable { name, .. } = object.as_ref() {
                     if self.py_namespaces.contains(name)
-                        && matches!(method.as_str(), "import_module" | "evaluate")
+                        && matches!(method.as_str(), "module" | "evaluate")
                     {
                         return true;
                     }
@@ -3452,7 +3452,7 @@ mod tests {
     fn python_import_lowers_for_compile() {
         let module = lower_source(
             "from python import Python\n\
-             let math = Python.import_module(\"math\")\n\
+             let math = Python.module(\"math\")\n\
              print(math.pi)\n\
              print(math.fabs(-3.5))\n",
         )
