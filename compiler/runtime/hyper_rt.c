@@ -214,6 +214,11 @@ static void destroy_list(RtList *list);
 static void destroy_dict(RtDict *dict);
 static void destroy_struct(RtStruct *st);
 
+int64_t hyper_rt_is_py(int64_t payload, int64_t kind) {
+    (void)payload;
+    return kind == KIND_PY ? 1 : 0;
+}
+
 extern void hyper_rt_py_incref(int64_t payload);
 extern void hyper_rt_py_decref(int64_t payload);
 extern void hyper_rt_py_write(int64_t payload);
