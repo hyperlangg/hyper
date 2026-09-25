@@ -5,6 +5,31 @@ All notable changes to Hyper are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Hyper 0.6.0
+
+Still **AOT-only**. `hyper run` and `hyper compile` emit a native executable and link the C runtime. CPython is an optional host for Python modules, not the language runtime.
+
+### Added
+
+- **CPython host.** `from python import Python`, then `Python.module(name)` loads any module the installed CPython can import (`math`, `json`, `numpy`, and the rest). `Python.available()`, `Python.evaluate(expr)`, and `Python.str(obj)` are on the same namespace.
+- Host values support attribute reads, calls, `name=value` keywords, indexing, `len`, and `print`. Scalars (int, float, bool, str, None) unbox to Hyper values. Modules and other objects stay host values.
+- Hyper lists and dicts passed into a host call become Python lists and dicts.
+- The host links when `python3-config` works, or when a Windows CPython install exposes `Python.h` and `pythonXY.lib`. `HYPER_HAS_PYTHON=0` forces the stub. `HYPER_HAS_PYTHON=1` requires the host.
+
+### Fixed
+
+- A value unboxed from the host (for example a string from `Python.evaluate`) still accepts Hyper string and collection methods such as `.upper()` and `.append()`.
+- `Python.module`, `Python.evaluate`, and `Python.str` accept a single `name=value` argument.
+
+### Notes
+
+- `import numpy` is not rewritten into a Hyper module. Load it with `Python.module("numpy")`.
+- The default CI build keeps the stub (`HYPER_HAS_PYTHON=0`). Linking the host needs CPython headers and a C compiler (`clang`, or `cl` on Windows).
+- Host errors exit **70**. They are not caught by `handle`.
+- `@vectorize` is still sequential. Generics and full stdlib parity are not claimed.
+
+See release [0.6.0](https://github.com/muhammadyusufpov/hyper/releases/tag/v0.6.0)
+
 ## Hyper 0.5.0
 
 Compiler-only and **AOT-only**. Everyday `hyper run` and `hyper compile` no longer use a JIT. The default path is Hyper IR → LLVM IR → `clang` and the C runtime. Cranelift remains the object path (`--emit-obj`) and an opt-in AOT backend (`--backend cranelift` / `HYPER_CODEGEN=cranelift`).
