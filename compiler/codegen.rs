@@ -219,6 +219,7 @@ struct RuntimeIds {
     json_dumps: FuncId,
     json_load: FuncId,
     json_dump: FuncId,
+    py_is: FuncId,
     py_available: FuncId,
     py_load: FuncId,
     py_get: FuncId,
@@ -610,6 +611,7 @@ fn declare_runtime<M: Module>(module: &mut M) -> Result<RuntimeIds, String> {
     let json_dumps = declare_file("hyper_rt_json_dumps", 6, 1)?;
     let json_load = declare_file("hyper_rt_json_load", 5, 1)?;
     let json_dump = declare_file("hyper_rt_json_dump", 8, 1)?;
+    let py_is = declare_file("hyper_rt_is_py", 2, 1)?;
     let py_available = declare_file("hyper_rt_py_available", 0, 1)?;
     let py_load = declare_file("hyper_rt_py_load", 5, 1)?;
     let py_get = declare_file("hyper_rt_py_get", 7, 1)?;
@@ -759,6 +761,7 @@ fn declare_runtime<M: Module>(module: &mut M) -> Result<RuntimeIds, String> {
         json_dumps,
         json_load,
         json_dump,
+        py_is,
         py_available,
         py_load,
         py_get,
@@ -1098,6 +1101,43 @@ fn split_link_flags(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// Windows CPython ships `Include\Python.h` and `libs\pythonXY.lib` next to
+/// `python.exe`. `python3-config` does not exist there.
+fn discover_windows_python() -> Option<PythonHostFlags> {
+    let script = "import os, sys, sysconfig\ninc=sysconfig.get_path('include') or ''\nver='%d%d'%(sys.version_info[0], sys.version_info[1])\nlib=os.path.join(sys.base_prefix, 'libs', 'python%s.lib'%ver)\nprint(inc)\nprint(lib)\n";
+    let candidates: &[(&str, &[&str])] = &[
+        ("py", &["-3", "-c", script]),
+        ("python", &["-c", script]),
+        ("python3", &["-c", script]),
+    ];
+    for (prog, args) in candidates {
+        let output = match Command::new(prog).args(*args).output() {
+            Ok(output) => output,
+            Err(_) => continue,
+        };
+        if !output.status.success() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+        let inc = lines.next().unwrap_or("");
+        let lib = lines.next().unwrap_or("");
+        if inc.is_empty() || lib.is_empty() {
+            continue;
+        }
+        let header = Path::new(inc).join("Python.h");
+        if !header.is_file() || !Path::new(lib).is_file() {
+            continue;
+        }
+        return Some(PythonHostFlags {
+            enabled: true,
+            cflags: vec![format!("-I{inc}")],
+            libs: vec![lib.to_string()],
+        });
+    }
+    None
+}
+
 fn run_python3_config(args: &[&str]) -> Result<String, String> {
     let output = Command::new("python3-config")
         .args(args)
@@ -1133,8 +1173,18 @@ pub(crate) fn resolve_python_host_flags() -> Result<PythonHostFlags, String> {
                 return Err("HYPER_HAS_PYTHON=1 but python3-config --includes was empty".into());
             }
             Ok(_) => return Ok(PythonHostFlags::default()),
-            Err(e) if forced => return Err(e),
-            Err(_) => return Ok(PythonHostFlags::default()),
+            Err(e) if forced => {
+                if let Some(found) = discover_windows_python() {
+                    return Ok(found);
+                }
+                return Err(e);
+            }
+            Err(_) => {
+                if let Some(found) = discover_windows_python() {
+                    return Ok(found);
+                }
+                return Ok(PythonHostFlags::default());
+            }
         },
     };
     let libs = match std::env::var("HYPER_PYTHON_LIBS") {
@@ -1585,6 +1635,7 @@ fn json_runtime_call(func: &str, runtime: &RuntimeIds) -> Option<(FuncId, ValueK
 
 fn py_runtime_call(func: &str, runtime: &RuntimeIds) -> Option<(FuncId, ValueKind, bool)> {
     match func {
+        "hyper_rt_is_py" => Some((runtime.py_is, ValueKind::Bool, false)),
         "hyper_rt_py_available" => Some((runtime.py_available, ValueKind::Bool, false)),
         "hyper_rt_py_load" => Some((runtime.py_load, ValueKind::Dynamic, true)),
         "hyper_rt_py_get" => Some((runtime.py_get, ValueKind::Dynamic, true)),
