@@ -28,11 +28,11 @@ from python import Python
 
 print(Python.available())
 
-let math = Python.import_module("math")
+let math = Python.module("math")
 print(math.pi)
 print(math.fabs(-3.5))
 
-let np = Python.import_module("numpy")
+let np = Python.module("numpy")
 let array = np.array([1, 2, 3, 4, 5])
 print(array)
 ```
@@ -40,7 +40,7 @@ print(array)
 | Call | Meaning |
 |------|---------|
 | `Python.available()` | `true` if this binary was linked with a CPython host |
-| `Python.import_module(name)` | `PyImport_ImportModule` — returns a host module |
+| `Python.module(name)` | `PyImport_ImportModule` — returns a host module |
 | `Python.evaluate(expr)` | Evaluate one Python expression |
 | `Python.str(obj)` | `str(obj)` on the host → Hyper string |
 | `obj.attr` / `obj.attr(args)` / `fn(args)` / `obj[i]` | Attribute, call, and index on a host value |
@@ -60,7 +60,7 @@ On a host value, call with positional arguments and `name=value` keywords (`json
 |------|--------|----------|
 | **Default** | unset or `auto` | Links the real host when `python3-config` works. Otherwise the stub. |
 | **Stub** | `HYPER_HAS_PYTHON=0` | `available()` is false. Other calls raise. CI uses this. |
-| **Host** | `HYPER_HAS_PYTHON=1` | Require CPython headers and libs. `import_module`, attribute calls, `name=value` keywords, indexing, and `len`. |
+| **Host** | `HYPER_HAS_PYTHON=1` | Require CPython headers and libs. `module`, attribute calls, `name=value` keywords, indexing, and `len`. |
 
 Enable locally (sketch — exact flags vary by OS):
 
@@ -76,22 +76,22 @@ Windows and macOS need the matching include/lib paths from the official CPython 
 ## Compiler wiring (mirror `json`)
 
 1. `src/module.rs` — `builtin_module_members("python")` is `Python`.
-2. `compiler/lowering.rs` — `from python import Python`, then `import_module` / attribute / call.
+2. `compiler/lowering.rs` — `from python import Python`, then `module` / attribute / call.
 3. `compiler/runtime/hyper_rt_py.c` — C entry points (`hyper_rt_py_*`), stub or `HYPER_HAS_PYTHON`.
 4. `compiler/codegen.rs` + `compiler/llvm_emit.rs` — declare + link the `.c` file; pass `-DHYPER_HAS_PYTHON=1` and `HYPER_PYTHON_*` flags when enabled.
 5. Optional Rust twin under `compiler/runtime/` only if unit tests need it; AOT truth is the C file.
 
 ## Milestones
 
-1. **Stub:** `from python import Python` lowers; `available()` is false; `import_module` fails cleanly without a Python install.
-2. **Host:** `HYPER_HAS_PYTHON` on Ubuntu CI. `import_module("math")`, attribute calls, `evaluate`, indexing, `len`, and list arguments (`json.dumps`).
+1. **Stub:** `from python import Python` lowers; `available()` is false; `module` fails cleanly without a Python install.
+2. **Host:** `HYPER_HAS_PYTHON` on Ubuntu CI. `module("math")`, attribute calls, `evaluate`, indexing, `len`, and list arguments (`json.dumps`).
 3. **Hardening:** exception objects as Hyper errors, refcount audits, `@parallel` + GIL (host calls stay serial).
 
 ## Contributor checklist
 
 - Prefer small PRs that match one milestone row.
-- Keep the public import as `from python import Python` and `Python.import_module`.
-- Do not teach Hyper to silently rewrite `import numpy` as a Hyper module. Host loads go through `Python.import_module`.
+- Keep the public import as `from python import Python` and `Python.module`.
+- Do not teach Hyper to silently rewrite `import numpy` as a Hyper module. Host loads go through `Python.module`.
 - Add or extend `ci/` when behavior is user-visible.
 - Keep default builds free of a Python dependency.
 

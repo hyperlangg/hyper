@@ -30,7 +30,7 @@ This list reflects what **`hyper compile`** / **`hyper run`** can lower today (A
 | Builtins | `len`, `abs`, `min`/`max`, `sum`, `round`, `pow`, `divmod`, `chr`/`ord`, `bin`/`hex`/`oct`, `int`/`float`/`str`/`bool`, `all`/`any`, `sorted`, `reversed`, `range`, `enumerate` |
 | String methods | Full Python-compatible set on compile path: `upper`/`lower`/`capitalize`/`title`/`swapcase`, `strip`/`lstrip`/`rstrip`, `startswith`/`endswith`, `split`/`rsplit`, `replace`, `join`, `find`/`rfind`/`index`/`rindex`, `count`, `isdigit`/`isalpha`/`isalnum`/`isspace`/`islower`/`isupper`/`istitle`/`isascii`, `center`/`ljust`/`rjust`/`zfill`, `removeprefix`/`removesuffix`, `partition`/`rpartition` |
 | `import json` | `loads`, `dumps`, `load`, `dump` |
-| `from python import Python` | `import_module`, `evaluate`, `available`, `str`; attribute and call on host values (stub unless `HYPER_HAS_PYTHON=1`) |
+| `from python import Python` | `module`, `evaluate`, `available`, `str`; attribute and call on host values (stub unless `HYPER_HAS_PYTHON=1`) |
 
 Integer `/`, `%`, `//` guard division by zero at runtime.
 

@@ -2,7 +2,7 @@ from python import Python
 
 print(Python.available())
 
-let math = Python.import_module("math")
+let math = Python.module("math")
 print(math.pi)
 print(math.fabs(-3.5))
 
@@ -13,6 +13,6 @@ let xs = Python.evaluate("[10, 20, 30]")
 print(xs[0])
 print(len(xs))
 
-let encoded = Python.import_module("json")
+let encoded = Python.module("json")
 print(encoded.dumps([1, 2, 3]))
 print(encoded.dumps({"a": 1}, sort_keys=true))

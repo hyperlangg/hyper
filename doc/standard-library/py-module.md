@@ -2,7 +2,7 @@
 
 Hyper does not reimplement Python packages. `from python import Python` embeds the **installed CPython** and loads its modules through the C API. Hyper itself stays AOT: the bridge is linked into the executable.
 
-The default toolchain **links the real host when `python3-config` is available**. Otherwise it ships a stub: `Python.available()` is false and `import_module` / `evaluate` raise **RuntimeError** (exit **70**). Force the stub with `HYPER_HAS_PYTHON=0`, or require the host with `HYPER_HAS_PYTHON=1`. See [Building](../building.md) and [CPython host bridge](../compiler/python-host.md).
+The default toolchain **links the real host when `python3-config` is available**. Otherwise it ships a stub: `Python.available()` is false and `module` / `evaluate` raise **RuntimeError** (exit **70**). Force the stub with `HYPER_HAS_PYTHON=0`, or require the host with `HYPER_HAS_PYTHON=1`. See [Building](../building.md) and [CPython host bridge](../compiler/python-host.md).
 
 ## Import
 
@@ -15,7 +15,7 @@ from python import Python
 | Call | Result |
 |------|--------|
 | `Python.available()` | `true` when this binary was linked with a CPython host |
-| `Python.import_module(name)` | Load an installed module (`"math"`, `"json"`, `"numpy"`, …) |
+| `Python.module(name)` | Load an installed module (`"math"`, `"json"`, `"numpy"`, …) |
 | `Python.evaluate(expr)` | Evaluate one Python expression |
 | `Python.str(obj)` | Host `str(obj)` → Hyper string |
 
@@ -30,18 +30,18 @@ On a host value:
 
 Scalars (int, float, bool, str, `None`) unbox to Hyper values. Modules, callables, and containers stay host values.
 
-`import numpy` is not a Hyper module. Load it with `Python.import_module("numpy")`.
+`import numpy` is not a Hyper module. Load it with `Python.module("numpy")`.
 
 ## Example
 
 ```hyper
 from python import Python
 
-let math = Python.import_module("math")
+let math = Python.module("math")
 print(math.pi)
 print(math.fabs(-3.5))
 
-let np = Python.import_module("numpy")
+let np = Python.module("numpy")
 let array = np.array([1, 2, 3, 4, 5])
 print(array)
 ```
