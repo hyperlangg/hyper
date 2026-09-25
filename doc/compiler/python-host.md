@@ -58,7 +58,7 @@ On a host value, call with positional arguments and `name=value` keywords (`json
 
 | Mode | Macro | Behavior |
 |------|--------|----------|
-| **Default** | unset or `auto` | Links the real host when `python3-config` works. Otherwise the stub. |
+| **Default** | unset or `auto` | Links the real host when `python3-config` works, or when Windows `py -3` / `python` has `Python.h` and `pythonXY.lib`. Otherwise the stub. |
 | **Stub** | `HYPER_HAS_PYTHON=0` | `available()` is false. Other calls raise. CI uses this. |
 | **Host** | `HYPER_HAS_PYTHON=1` | Require CPython headers and libs. `module`, attribute calls, `name=value` keywords, indexing, and `len`. |
 

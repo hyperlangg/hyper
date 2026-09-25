@@ -42,7 +42,7 @@ export HYPER_PYTHON_LIBS="$(python3-config --ldflags --embed)"
 cargo run -- run your_file.hyp
 ```
 
-If the `HYPER_PYTHON_*` vars are unset on Unix, Hyper tries `python3-config` automatically. Windows needs matching include/lib flags from your CPython install. Design: [CPython host bridge](compiler/python-host.md).
+If the `HYPER_PYTHON_*` vars are unset, Hyper tries `python3-config`, then a Windows `py -3` / `python` install (`Include\Python.h` and `libs\pythonXY.lib`). Design: [CPython host bridge](compiler/python-host.md).
 
 On Windows, install any one of: [LLVM](https://releases.llvm.org/) (clang), [MinGW-w64](https://www.mingw-w64.org/), or [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the C++ workload. Then `hyper run`, `hyper compile`, and `hyper compile file.hyp --emit-exe app` work natively (Hyper adds `.exe` when needed).
 

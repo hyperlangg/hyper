@@ -2,7 +2,7 @@
 
 Hyper does not reimplement Python packages. `from python import Python` embeds the **installed CPython** and loads its modules through the C API. Hyper itself stays AOT: the bridge is linked into the executable.
 
-The default toolchain **links the real host when `python3-config` is available**. Otherwise it ships a stub: `Python.available()` is false and `module` / `evaluate` raise **RuntimeError** (exit **70**). Force the stub with `HYPER_HAS_PYTHON=0`, or require the host with `HYPER_HAS_PYTHON=1`. See [Building](../building.md) and [CPython host bridge](../compiler/python-host.md).
+The default toolchain **links the real host when `python3-config` is available, or when a Windows CPython install exposes headers and `pythonXY.lib`**. Otherwise it ships a stub: `Python.available()` is false and `module` / `evaluate` raise **RuntimeError** (exit **70**). Force the stub with `HYPER_HAS_PYTHON=0`, or require the host with `HYPER_HAS_PYTHON=1`. See [Building](../building.md) and [CPython host bridge](../compiler/python-host.md).
 
 ## Import
 
