@@ -214,6 +214,12 @@ jobs:
           cargo run --quiet -- compile ci/smoke/smoke.hyp --emit-obj "$HYPER_TMP/hyper_smoke_obj.o"
           test -s "$HYPER_TMP/hyper_smoke_obj.o" || { echo "error: emit-obj produced empty object file !"; exit 1; }
 
+      - name: Compiler emit-ir smoke
+        run: |
+          cargo run --quiet -- compile ci/smoke/smoke.hyp --emit-ir > "$HYPER_TMP/hyper_smoke.ir"
+          test -s "$HYPER_TMP/hyper_smoke.ir" || { echo "error: emit-ir produced an empty file"; exit 1; }
+          grep -qF "fn __main__" "$HYPER_TMP/hyper_smoke.ir"
+
       - name: Compiler emit-llvm smoke
         run: |
           cargo run --quiet -- compile ci/smoke/smoke.hyp --emit-llvm "$HYPER_TMP/hyper_smoke.ll"
