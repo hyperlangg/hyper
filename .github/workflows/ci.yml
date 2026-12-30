@@ -201,6 +201,14 @@ jobs:
       - name: Ref smoke
         run: cargo run --quiet -- compile ci/lang/ref_compile.hyp
 
+      - name: Integer power output parity
+        run: |
+          printf '0\n1\n8\n0.5\n' > "$HYPER_TMP/power_expected.txt"
+          cargo run --quiet -- run ci/lang/integer_power.hyp > "$HYPER_TMP/power_run.txt"
+          cargo run --quiet -- compile ci/lang/integer_power.hyp > "$HYPER_TMP/power_compile.txt"
+          "$HYPER_TMP/diff_lf.sh" "$HYPER_TMP/power_expected.txt" "$HYPER_TMP/power_run.txt"
+          "$HYPER_TMP/diff_lf.sh" "$HYPER_TMP/power_expected.txt" "$HYPER_TMP/power_compile.txt"
+
       - name: Integer widths smoke
         run: |
           cargo run --quiet -- run ci/int_widths.hyp
