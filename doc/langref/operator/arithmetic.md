@@ -22,6 +22,7 @@ let exp = a ** b
 
 ## Notes
 
+- With integer operands, `**` yields `0` for a negative exponent (`2 ** -1`), unlike `pow(2, -1)`, which returns `0.5`.
 - Integer `/`, `%`, and `//` check for a zero divisor at runtime and fail with `RuntimeError` (exit **70**).
 - `+` on strings concatenates; see [String concat stress](../loop/str-concat-stress.md) for ownership of `s = s + …` loops.
 - Operand types should agree in the usual way; annotate or convert when mixing widths or float/int intentionally.
